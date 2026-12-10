@@ -21,6 +21,7 @@ final class H264Encoder: @unchecked Sendable {
         var height: Int
         var fps: Int
         var bitrateKbps: Int
+        var lowLatency: Bool
     }
 
     let settings: Settings
@@ -43,7 +44,7 @@ final class H264Encoder: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any],
         ]
         var created: VTCompressionSession?
-        var usedLowLatency = true
+        var usedLowLatency = settings.lowLatency
         func make(_ lowLatency: Bool) -> OSStatus {
             var spec: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
             if lowLatency { spec[kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = true }
@@ -53,8 +54,8 @@ final class H264Encoder: @unchecked Sendable {
                                               compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
                                               compressionSessionOut: &created)
         }
-        var status = make(true)
-        if status != noErr {
+        var status = make(usedLowLatency)
+        if status != noErr && usedLowLatency {
             usedLowLatency = false
             status = make(false)
         }
@@ -71,6 +72,12 @@ final class H264Encoder: @unchecked Sendable {
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse!)
         set(kVTCompressionPropertyKey_AverageBitRate, settings.bitrateKbps * 1000)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, settings.fps)
+        set(kVTCompressionPropertyKey_MaxFrameDelayCount, 0)
+        if !usedLowLatency {
+            // Standard rate control: no skipped frames; cap any one second at 1.5× the average.
+            let bytesPerSecond = settings.bitrateKbps * 1000 / 8 * 3 / 2
+            set(kVTCompressionPropertyKey_DataRateLimits, [bytesPerSecond, 1.0] as CFArray)
+        }
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, settings.fps * 2)
         set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 2)
         set(kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2)

@@ -297,7 +297,7 @@ final class AppModel: ObservableObject, ReceiverConnectionDelegate {
             return ["name": sc.name, "source": sc.sourceId ?? "", "sourceFPS": r(registry.source(id: sc.sourceId)?.measuredFPS ?? 0),
                     "projector": projectors.first { $0.id == sc.receiverId }?.name ?? "",
                     "settings": ["width": sc.width, "height": sc.height, "fps": sc.fps, "bitrateKbps": sc.bitrateKbps,
-                                 "maxFramesInFlight": sc.maxUnackedFrames, "latencyMode": sc.latencyMode,
+                                 "maxFramesInFlight": sc.maxUnackedFrames, "rateControl": sc.rateControl ?? "standard", "latencyMode": sc.latencyMode,
                                  "blackout": sc.blackout],
                     "renderFPS": r(st.renderFPS), "encodeFPS": r(st.encodeFPS), "captureToEncodedMs": r(st.encodeMs),
                     "gpuMs": (st.gpuMs * 100).rounded() / 100, "mbps": r(st.kbps / 1000), "keyframesPerSec": st.keyframes, "encoderSkippedPerSec": st.encoderSkipped,

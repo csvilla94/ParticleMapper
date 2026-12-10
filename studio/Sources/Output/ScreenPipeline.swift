@@ -26,9 +26,15 @@ struct ScreenConfig: Codable, Equatable, Identifiable {
     var displayLatencyMs = 0
     var blackout = false
     var maxUnackedFrames = 3
+    /// "standard" (default when absent): never skips a frame, a busy frame is just larger.
+    /// "lowLatency": VideoToolbox's low-latency rate control, which keeps frame sizes tight by
+    /// skipping whole frames when content is too complex for the bitrate (measured: up to
+    /// 25–29 skipped/s with particle content at 8–20 Mbit/s). Optional so older projects load.
+    var rateControl: String?
+    var usesLowLatencyRateControl: Bool { rateControl == "lowLatency" }
 
     var encoderSettings: H264Encoder.Settings {
-        .init(width: width, height: height, fps: fps, bitrateKbps: bitrateKbps)
+        .init(width: width, height: height, fps: fps, bitrateKbps: bitrateKbps, lowLatency: usesLowLatencyRateControl)
     }
 
     func streamStart(streamId: UInt32) -> [String: Any] {
@@ -152,7 +158,7 @@ final class ScreenPipeline: @unchecked Sendable {
         let now = StudioClock.nowUs()
         let note: String
         if let e = encoderBox.get() {
-            note = "H.264 HW" + (e.lowLatencyRateControl ? ", low-latency RC" : "")
+            note = "H.264 HW" + (e.lowLatencyRateControl ? ", low-latency RC" : ", standard RC")
         } else {
             note = "encoder idle"
         }

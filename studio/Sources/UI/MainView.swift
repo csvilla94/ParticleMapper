@@ -210,6 +210,11 @@ struct ScreenInspector: View {
                     .disabled(screen.wrappedValue.latencyMode != "synced")
                 Stepper("Projector's own latency: \(screen.wrappedValue.displayLatencyMs) ms", value: screen.displayLatencyMs, in: 0...300, step: 1)
                 Stepper("Max frames in flight: \(screen.wrappedValue.maxUnackedFrames)", value: screen.maxUnackedFrames, in: 1...8)
+                Picker("Rate control", selection: Binding(get: { screen.wrappedValue.rateControl ?? "standard" },
+                                                          set: { screen.wrappedValue.rateControl = $0 })) {
+                    Text("Standard (never skips frames)").tag("standard")
+                    Text("Low-latency (may skip frames)").tag("lowLatency")
+                }
             }
             Section {
                 HStack {
