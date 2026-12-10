@@ -5,7 +5,7 @@ All notable changes. Dates are UTC.
 ## [Unreleased] – Phase 1 proof of concept (2026-12-10)
 
 ### Added
-- Receiver 0.1.0 installed and launched on the XGIMI GO (Android 14) over Wireless debugging; device facts in `docs/STATUS.md`.
+- Receiver 0.1.0 installed and launched on the XGIMI GO and JMGO N1S 4K (both Android 14) over Wireless debugging; device facts in `docs/STATUS.md`.
 - Architecture document, roadmap with measurable acceptance criteria per phase, five decision records.
 - PMRP/1 wire protocol: TCP framing, Bonjour discovery (`_pmstudio._tcp`), PIN pairing with
   token reconnect (HMAC-SHA256, mutual proofs), NTP-style clock sync, timestamped H.264 frames,

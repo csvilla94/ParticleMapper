@@ -2,8 +2,8 @@
 
 **Implemented** = code exists and its automated tests pass. **Verified** = additionally checked on
 the real hardware named. **Experimental** = works in tests, behaviour on real devices unknown.
-**Planned** = not written yet (see `docs/ROADMAP.md`). Nothing has been checked on the JMGO yet;
-on the XGIMI only installation and launch have been checked (see "Devices" below).
+**Planned** = not written yet (see `docs/ROADMAP.md`). On the XGIMI and the JMGO only installation
+and launch have been checked so far (see "Devices" below).
 
 | Feature | State | Evidence |
 |---|---|---|
@@ -14,7 +14,7 @@ on the XGIMI only installation and launch have been checked (see "Devices" below
 | Receiver: MediaCodec hardware decode, low-latency hints, scheduled presentation | Experimental | Compiles; needs the projectors |
 | Receiver: capability report, black fallback, identify, blackout, rename, keep-awake, Wi-Fi low-latency lock, start on boot | Implemented, untested on device | — |
 | Receiver APK build | Implemented | `assembleRelease`, lint 0 errors |
-| Receiver: install + launch over Wireless debugging | Verified on XGIMI GO | 2026-12-10: `adb install` Success, launches, discovery starts, no crash |
+| Receiver: install + launch over Wireless debugging | Verified on XGIMI GO and JMGO N1S 4K | 2026-12-10: `adb install` Success, launches, discovery starts, no crash |
 | Studio: builds (Xcode 27.1, macOS 26.6.2, M3 Max) | Verified | `xcodebuild` succeeded, no warnings in project code |
 | Studio: Syphon source discovery and preview | Implemented, to verify with ParticleVJ | — |
 | Studio: test card and latency-clock patterns | Implemented | — |
@@ -38,4 +38,4 @@ on the XGIMI only installation and launch have been checked (see "Devices" below
 | Device | Android | Display | H.264 / HEVC decoders | Status |
 |---|---|---|---|---|
 | XGIMI GO (WK03K, SoC MStar m7332), Wi-Fi, 192.168.88.21 | 14 (API 34), build UKNV.260910.001, XGIMI V2.3.13 | 1920×1080 @ 60 Hz, one mode, HDR10/HLG listed | Hardware `OMX.MS.AVC.Decoder`, `OMX.MS.HEVC.Decoder` (+ software c2.android / OMX.google) | APK 0.1.0 installed 2026-12-10; streaming not yet tested. Start-on-boot needs `SYSTEM_ALERT_WINDOW` (not granted yet) |
-| JMGO N1S 4K, 192.168.88.23 | build UKNV.261111.001 | — | — | Not installed yet (Wireless debugging not enabled) |
+| JMGO N1S 4K (model S91A, SoC MStar m7632), Wi-Fi, 192.168.88.23 | 14 (API 34), build UKNV.261111.001 | Panel mode 3840×2160 @ 60 Hz (one mode), app UI at 1920×1080 (override size), HDR10/HLG listed | Hardware `OMX.MS.AVC.Decoder`, `OMX.MS.HEVC.Decoder` (+ software c2.android / OMX.google) | APK 0.1.0 installed 2026-12-10; streaming not yet tested. Start-on-boot needs `SYSTEM_ALERT_WINDOW` (not granted yet) |
