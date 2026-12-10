@@ -12,6 +12,7 @@ All notable changes. Dates are UTC.
   discarding it and waiting for a keyframe. Studio shows held-back frames as "held".
 
 ### Added
+- `tools/awdl.sh status|off|on|hold`: turns the Mac's AWDL radio (AirDrop/Handoff) off during a show to avoid Wi-Fi latency spikes.
 - Receiver 0.1.0 installed and launched on the XGIMI GO and JMGO N1S 4K (both Android 14) over Wireless debugging; device facts in `docs/STATUS.md`.
 - Architecture document, roadmap with measurable acceptance criteria per phase, five decision records.
 - PMRP/1 wire protocol: TCP framing, Bonjour discovery (`_pmstudio._tcp`), PIN pairing with
