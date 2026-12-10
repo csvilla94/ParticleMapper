@@ -26,6 +26,9 @@ final class H264Encoder: @unchecked Sendable {
     let settings: Settings
     /// Called on VideoToolbox's thread for each encoded frame.
     var onFrame: ((EncodedFrame) -> Void)?
+    /// Called on VideoToolbox's thread when a submitted frame produced no output (the rate
+    /// controller skipped it, or encoding failed). The bitstream stays valid; nothing was lost.
+    var onSkipped: ((UInt32) -> Void)?
     private var session: VTCompressionSession?
     private let forceKeyframe = LockBox(true)
     let lowLatencyRateControl: Bool
@@ -99,10 +102,15 @@ final class H264Encoder: @unchecked Sendable {
         let pts = CMTime(value: CMTimeValue(captureUs), timescale: 1_000_000)
         let status = VTCompressionSessionEncodeFrame(session, imageBuffer: pixelBuffer, presentationTimeStamp: pts,
                                                      duration: .invalid, frameProperties: props, infoFlagsOut: nil) { [weak self] status, _, sample in
-            guard let self, status == noErr, let sample else { return }
-            if let frame = Self.annexB(sample, frameNumber: frameNumber, captureUs: captureUs) { self.onFrame?(frame) }
+            guard let self else { return }
+            if status == noErr, let sample, let frame = Self.annexB(sample, frameNumber: frameNumber, captureUs: captureUs) {
+                self.onFrame?(frame)
+            } else {
+                self.onSkipped?(frameNumber)
+            }
         }
         if status != noErr {
+            onSkipped?(frameNumber)
             Log.video.error("encode failed \(status)")
             if key { forceKeyframe.set(true) }
         }

@@ -300,7 +300,7 @@ final class AppModel: ObservableObject, ReceiverConnectionDelegate {
                                  "maxFramesInFlight": sc.maxUnackedFrames, "latencyMode": sc.latencyMode,
                                  "blackout": sc.blackout],
                     "renderFPS": r(st.renderFPS), "encodeFPS": r(st.encodeFPS), "captureToEncodedMs": r(st.encodeMs),
-                    "gpuMs": (st.gpuMs * 100).rounded() / 100, "mbps": r(st.kbps / 1000), "keyframesPerSec": st.keyframes,
+                    "gpuMs": (st.gpuMs * 100).rounded() / 100, "mbps": r(st.kbps / 1000), "keyframesPerSec": st.keyframes, "encoderSkippedPerSec": st.encoderSkipped,
                     "encoder": st.encoderNote]
         }
         let projectors: [[String: Any]] = projectors.map { p in

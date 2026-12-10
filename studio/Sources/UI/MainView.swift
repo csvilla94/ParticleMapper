@@ -121,6 +121,7 @@ struct ScreenStatsBar: View {
             stat("Capture→encoded", String(format: "%.1f ms", s.encodeMs))
             stat("Bitrate", String(format: "%.1f Mbit/s", s.kbps / 1000))
             stat("Keyframes", "\(s.keyframes)/s")
+            stat("Encoder skipped", "\(s.encoderSkipped)/s")
             Text(s.encoderNote).font(.caption).foregroundStyle(.secondary)
             Spacer()
         }

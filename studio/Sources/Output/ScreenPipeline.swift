@@ -45,6 +45,8 @@ struct PipelineStats {
     var gpuMs = 0.0             // composite + NV12 on the GPU
     var kbps = 0.0
     var keyframes = 0
+    /// Frames handed to the encoder that it skipped (rate control) per second.
+    var encoderSkipped = 0
     var encoderNote = ""
 }
 
@@ -72,7 +74,10 @@ final class ScreenPipeline: @unchecked Sendable {
     private var lastFrameUs: UInt64 = 0
     /// Frames handed to the encoder and not yet offered to projectors: frameNumber → when (us).
     private let pendingEncode = LockBox<[UInt32: UInt64]>([:])
-    private let window = LockBox((start: StudioClock.nowUs(), rendered: 0, encoded: 0, bytes: 0, encodeMsSum: 0.0, gpuMsSum: 0.0, gpuN: 0, keyframes: 0))
+    private let window = LockBox((start: StudioClock.nowUs(), rendered: 0, encoded: 0, bytes: 0, encodeMsSum: 0.0, gpuMsSum: 0.0, gpuN: 0, keyframes: 0, skipped: 0))
+    /// Frame numbers on the wire count delivered frames only, so the receiver sees a gap only
+    /// when a delivered frame was really lost. Touched on the encoder's callback thread only.
+    private var wireNumber: UInt32 = 0
 
     init(config: ScreenConfig, gpu: GPU, globalBlackout: LockBox<Bool>) {
         id = config.id
@@ -156,8 +161,8 @@ final class ScreenPipeline: @unchecked Sendable {
             let s = PipelineStats(renderFPS: Double(w.rendered) / secs, encodeFPS: Double(w.encoded) / secs,
                                   encodeMs: w.encoded > 0 ? w.encodeMsSum / Double(w.encoded) : 0,
                                   gpuMs: w.gpuN > 0 ? w.gpuMsSum / Double(w.gpuN) : 0,
-                                  kbps: Double(w.bytes) * 8 / 1000 / secs, keyframes: w.keyframes, encoderNote: note)
-            w = (now, 0, 0, 0, 0, 0, 0, 0)
+                                  kbps: Double(w.bytes) * 8 / 1000 / secs, keyframes: w.keyframes, encoderSkipped: w.skipped, encoderNote: note)
+            w = (now, 0, 0, 0, 0, 0, 0, 0, 0)
             return s
         }
     }
@@ -189,6 +194,10 @@ final class ScreenPipeline: @unchecked Sendable {
         do {
             let e = try H264Encoder(settings: cfg.encoderSettings)
             e.onFrame = { [weak self] frame in self?.deliver(frame) }
+            e.onSkipped = { [weak self] n in
+                self?.pendingEncode.mutate { $0[n] = nil }
+                self?.window.mutate { $0.skipped += 1 }
+            }
             encoderBox.set(e)
             return e
         } catch {
@@ -280,13 +289,15 @@ final class ScreenPipeline: @unchecked Sendable {
     /// Encoder thread: offer the frame to every projector on this screen.
     private func deliver(_ frame: EncodedFrame) {
         pendingEncode.mutate { $0[frame.frameNumber] = nil }
+        wireNumber &+= 1
+        let number = wireNumber
         let sid = streamIdBox.get()
         let flags = (frame.isKeyframe ? Wire.flagKeyframe : 0) | (frame.hasParameterSets ? Wire.flagParameterSets : 0)
-        let message = Wire.video(streamId: sid, frameNumber: frame.frameNumber, captureTimeUs: frame.captureUs,
+        let message = Wire.video(streamId: sid, frameNumber: number, captureTimeUs: frame.captureUs,
                                  flags: flags, codec: Wire.codecH264, accessUnit: frame.data)
         var needKey = false
         for r in receivers.get() {
-            if r.offerVideo(message, streamId: sid, frameNumber: frame.frameNumber, isKeyframe: frame.isKeyframe) == .droppedNeedsKeyframe {
+            if r.offerVideo(message, streamId: sid, frameNumber: number, isKeyframe: frame.isKeyframe) == .droppedNeedsKeyframe {
                 needKey = true
             }
         }
