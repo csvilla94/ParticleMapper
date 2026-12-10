@@ -248,9 +248,14 @@ final class ScreenPipeline: @unchecked Sendable {
                 encodeTarget = (encoder, pb)
             }
         }
-        frameNumber &+= 1
+        // Number only frames that are encoded: a held-back frame is not a gap in the stream,
+        // and the receiver treats a gap as loss (keyframe request).
+        if encodeTarget != nil {
+            frameNumber &+= 1
+            let n = frameNumber
+            pendingEncode.mutate { $0[n] = captureUs }
+        }
         let number = frameNumber
-        if encodeTarget != nil { pendingEncode.mutate { $0[number] = captureUs } }
         cb.addCompletedHandler { [weak self] buffer in
             _ = keepAlive
             guard let self else { return }
