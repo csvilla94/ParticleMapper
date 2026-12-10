@@ -20,9 +20,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * Hardware decoding straight onto the SurfaceView's surface (no copies through app memory after
  * the network read). Runs MediaCodec in asynchronous mode on its own high-priority thread.
  *
- * Latency policy: at most [MAX_PENDING] access units wait for the decoder. Beyond that the
- * backlog is thrown away and decoding resumes at the next keyframe (requested from the studio),
- * so delay can never build up.
+ * Latency policy: the studio bounds how many frames are in flight (its "max frames in flight",
+ * 1–8), so after a Wi-Fi stall a short burst arrives at once. The hardware decoders take about
+ * 8 ms a frame, so a burst is decoded through, keeping the reference chain intact; throwing it
+ * away would cost a keyframe round trip during which nothing can be shown. Only a backlog beyond
+ * [MAX_PENDING] (more than the studio can have in flight) is dropped and resynchronised on a
+ * keyframe, so delay still cannot build up.
  */
 class VideoDecoder(
     private val stats: ReceiverStats,
@@ -275,7 +278,7 @@ class VideoDecoder(
 
     companion object {
         private const val TAG = "PMDecoder"
-        private const val MAX_PENDING = 3
-        private const val MAX_POSTED = 6
+        private const val MAX_PENDING = 10
+        private const val MAX_POSTED = 16
     }
 }

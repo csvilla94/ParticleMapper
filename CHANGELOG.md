@@ -4,6 +4,13 @@ All notable changes. Dates are UTC.
 
 ## [Unreleased] – Phase 1 proof of concept (2026-12-10)
 
+### Fixed
+- Choppy, laggy video over Wi-Fi (measured: 7 keyframes/s, 17–41 fps on the projectors at 60 fps
+  source). Studio now holds a frame back before encoding when a projector's in-flight window is
+  full, instead of dropping an encoded frame and forcing a keyframe; frames are numbered only
+  when encoded. Receiver 0.1.1 decodes through a short burst after a Wi-Fi stall instead of
+  discarding it and waiting for a keyframe. Studio shows held-back frames as "held".
+
 ### Added
 - Receiver 0.1.0 installed and launched on the XGIMI GO and JMGO N1S 4K (both Android 14) over Wireless debugging; device facts in `docs/STATUS.md`.
 - Architecture document, roadmap with measurable acceptance criteria per phase, five decision records.
