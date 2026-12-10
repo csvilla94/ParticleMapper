@@ -48,6 +48,7 @@ final class AppModel: ObservableObject, ReceiverConnectionDelegate {
     private var pipelines: [UUID: ScreenPipeline] = [:]
     private let globalBlackout = LockBox(false)
     private let projectURL: URL
+    private let statsWriter: StatsWriter
     private var saveWork: DispatchWorkItem?
     private var timer: Timer?
     private var cancellables: Set<AnyCancellable> = []
@@ -57,6 +58,7 @@ final class AppModel: ObservableObject, ReceiverConnectionDelegate {
             .appendingPathComponent("ParticleMapper", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         projectURL = support.appendingPathComponent("project.json")
+        statsWriter = StatsWriter(directory: support)
         gpu = try GPU()
         registry = SourceRegistry(gpu: gpu)
         store = PairingStore(directory: support)
@@ -284,6 +286,31 @@ final class AppModel: ObservableObject, ReceiverConnectionDelegate {
             sendStats[c.identity.get().deviceId] = c.takeSendStats()
         }
         rebuildProjectors()
+        statsWriter.write(snapshot())
+    }
+
+    /// Everything the stats bar and the projector rows show, as JSON (see StatsWriter).
+    private func snapshot() -> [String: Any] {
+        let r = { (x: Double) in (x * 10).rounded() / 10 }
+        let screens: [[String: Any]] = project.screens.map { sc in
+            let st = pipelineStats[sc.id] ?? PipelineStats()
+            return ["name": sc.name, "source": sc.sourceId ?? "", "sourceFPS": r(registry.source(id: sc.sourceId)?.measuredFPS ?? 0),
+                    "projector": projectors.first { $0.id == sc.receiverId }?.name ?? "",
+                    "settings": ["width": sc.width, "height": sc.height, "fps": sc.fps, "bitrateKbps": sc.bitrateKbps,
+                                 "maxFramesInFlight": sc.maxUnackedFrames, "latencyMode": sc.latencyMode,
+                                 "blackout": sc.blackout],
+                    "renderFPS": r(st.renderFPS), "encodeFPS": r(st.encodeFPS), "captureToEncodedMs": r(st.encodeMs),
+                    "gpuMs": (st.gpuMs * 100).rounded() / 100, "mbps": r(st.kbps / 1000), "keyframesPerSec": st.keyframes,
+                    "encoder": st.encoderNote]
+        }
+        let projectors: [[String: Any]] = projectors.map { p in
+            ["name": p.name, "model": p.model, "address": p.address, "state": p.state.rawValue, "display": p.display,
+             "studio": ["sentFrames": p.send.sentFrames, "held": p.send.heldFrames, "dropped": p.send.droppedFrames,
+                        "mbps": r(p.send.kbps / 1000), "ackMs": r(p.send.ackMs), "inFlight": p.send.unacked],
+             "receiver": p.stats]
+        }
+        return ["time": ISO8601DateFormatter().string(from: Date()), "server": serverStatus,
+                "globalBlackout": project.globalBlackout, "screens": screens, "projectors": projectors]
     }
 
     private func rebuildProjectors() {
