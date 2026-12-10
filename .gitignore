@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.DS_Store
+# studio
+studio/*.xcodeproj
+studio/build/
+studio/DerivedData/
+xcuserdata/
+# receiver
+receiver-android/.gradle/
+receiver-android/build/
+receiver-android/app/build/
+receiver-android/local.properties
+*.keystore
+*.jks
+!receiver-android/app/debug-shared.keystore
+*.h264
