@@ -41,6 +41,7 @@ def build() -> dict:
             "video": {"streamId": 7, "frameNumber": 4242, "captureTimeUs": 9876543210, "flags": 3,
                       "codec": 1, "accessUnit": au.hex(),
                       "bytes": P.encode_video(7, 4242, 9876543210, 3, 1, au).hex()},
+            "frameAck": {"streamId": 7, "frameNumber": 4242, "bytes": P.encode_frame_ack(7, 4242).hex()},
             "keyframeRequest": {"json": {"reason": "start"},
                                 "bytes": P.encode_json(P.KEYFRAME_REQUEST, {"reason": "start"}).hex()},
         },

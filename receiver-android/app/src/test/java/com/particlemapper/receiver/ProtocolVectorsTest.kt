@@ -63,6 +63,11 @@ class ProtocolVectorsTest {
         assertEquals(m.getString("accessUnit"), f.payload.copyOfRange(VideoFrame.DATA_OFFSET, f.payload.size).hex())
     }
 
+    @Test fun frameAckBytes() {
+        val m = v.getJSONObject("messages").getJSONObject("frameAck")
+        assertEquals(m.getString("bytes"), Wire.frameAck(m.getLong("streamId"), m.getLong("frameNumber")).hex())
+    }
+
     @Test fun keyframeRequestBytes() {
         val m = v.getJSONObject("messages").getJSONObject("keyframeRequest")
         assertEquals(m.getString("bytes"), Wire.encodeJson(Msg.KEYFRAME_REQUEST, JSONObject().put("reason", "start")).hex())

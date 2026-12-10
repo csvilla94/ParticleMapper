@@ -157,6 +157,7 @@ class FakeReceiver:
     def on_video(self, payload: bytes):
         arrival = P.now_us()
         v = P.decode_video(payload)
+        self.send(P.encode_frame_ack(v["streamId"], v["frameNumber"]))
         data = v["data"]
         if not (data.startswith(b"\x00\x00\x00\x01") or data.startswith(b"\x00\x00\x01")):
             self.errors.append(f"frame {v['frameNumber']}: no Annex-B start code")

@@ -42,6 +42,7 @@ types must be ignored (forward compatibility). Unknown JSON keys must be ignored
 | 0x11 | STREAM_STOP | S → R | JSON `{}` |
 | 0x12 | VIDEO | S → R | binary |
 | 0x13 | KEYFRAME_REQUEST | R → S | JSON `{"reason": "..."}` |
+| 0x14 | FRAME_ACK | R → S | binary |
 | 0x20 | PING | R → S | binary |
 | 0x21 | PONG | S → R | binary |
 | 0x30 | STATS | R → S | JSON |
@@ -117,6 +118,7 @@ S → R  STREAM_START {"streamId", "codec":"h264", "width", "height", "fps", "bi
                      "latencyMode":"asap"|"synced", "targetDelayMs", "displayLatencyMs"}
 S → R  VIDEO        (binary, below)
 R → S  KEYFRAME_REQUEST {"reason"}
+R → S  FRAME_ACK    (binary: u32 streamId, u32 frameNumber), sent as each VIDEO message arrives
 S → R  STREAM_STOP  {}
 ```
 
@@ -136,8 +138,11 @@ Rules:
   recover at any keyframe.
 - The studio never sends a non-keyframe after it has dropped a frame for that receiver until the
   next keyframe (otherwise the decoder would show corruption). It forces a keyframe when it drops.
-- Back-pressure: the studio keeps at most a small number of unsent frames per receiver (default 2).
-  When the socket cannot keep up, it drops frames rather than letting latency grow.
+- Back-pressure: the receiver acknowledges every VIDEO message on arrival (FRAME_ACK). The studio
+  allows at most a few unacknowledged frames per receiver (default 3, ≈ 50 ms at 60 fps). When the
+  network cannot keep up it drops frames rather than letting latency grow inside socket buffers.
+  An ACK covers all earlier frames (TCP keeps order). Unacknowledged frames older than 1 s stop
+  counting, so lost ACKs cannot stall a stream. The ACK round trip is shown in Studio's diagnostics.
 - The receiver requests a keyframe when it starts, after its decoder resets, and when it detects a
   gap in `frameNumber`.
 

@@ -160,7 +160,11 @@ class StudioClient(
 
     private fun dispatch(m: Message) {
         when (m.type) {
-            Msg.VIDEO -> listener.onVideo(VideoFrame(m.payload))
+            Msg.VIDEO -> {
+                val frame = VideoFrame(m.payload)
+                trySend(Wire.frameAck(frame.streamId, frame.frameNumber))
+                listener.onVideo(frame)
+            }
             Msg.STREAM_START -> listener.onStreamStart(StreamConfig(Wire.json(m.payload)))
             Msg.STREAM_STOP -> listener.onStreamStop()
             Msg.COMMAND -> listener.onCommand(Wire.json(m.payload))

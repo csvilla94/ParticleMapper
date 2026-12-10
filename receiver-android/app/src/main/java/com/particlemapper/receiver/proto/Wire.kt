@@ -15,6 +15,7 @@ object Msg {
     const val STREAM_STOP = 0x11
     const val VIDEO = 0x12
     const val KEYFRAME_REQUEST = 0x13
+    const val FRAME_ACK = 0x14
     const val PING = 0x20
     const val PONG = 0x21
     const val STATS = 0x30
@@ -54,6 +55,10 @@ object Wire {
     }
 
     fun json(payload: ByteArray): JSONObject = JSONObject(String(payload, Charsets.UTF_8))
+
+    /** Sent as each VIDEO message arrives; the studio limits unacknowledged frames (latency control). */
+    fun frameAck(streamId: Long, frameNumber: Long): ByteArray =
+        encode(Msg.FRAME_ACK, ByteBuffer.allocate(8).putInt(streamId.toInt()).putInt(frameNumber.toInt()).array())
 
     fun ping(t0: Long): ByteArray = encode(Msg.PING, ByteBuffer.allocate(8).putLong(t0).array())
 

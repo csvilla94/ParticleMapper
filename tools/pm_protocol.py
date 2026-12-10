@@ -27,6 +27,7 @@ STREAM_START = 0x10
 STREAM_STOP = 0x11
 VIDEO = 0x12
 KEYFRAME_REQUEST = 0x13
+FRAME_ACK = 0x14
 PING = 0x20
 PONG = 0x21
 STATS = 0x30
@@ -98,6 +99,10 @@ def encode_ping(t0: int) -> bytes:
 
 def encode_pong(t0: int, t1: int, t2: int) -> bytes:
     return encode(PONG, struct.pack(">QQQ", t0, t1, t2))
+
+
+def encode_frame_ack(stream_id: int, frame_number: int) -> bytes:
+    return encode(FRAME_ACK, struct.pack(">II", stream_id, frame_number))
 
 
 def encode_video(stream_id: int, frame_number: int, capture_us: int, flags: int, codec: int,
