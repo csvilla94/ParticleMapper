@@ -1,0 +1,312 @@
+import CoreVideo
+import Foundation
+import Metal
+
+/// A screen's settings (part of the saved project). Geometry is normalised so it survives
+/// resolution changes; Phase 3 adds slices, meshes and masks here.
+struct ScreenConfig: Codable, Equatable, Identifiable {
+    enum Fit: String, Codable, CaseIterable { case stretch, fit, fill }
+    enum Flip: String, Codable, CaseIterable { case auto, on, off }
+
+    var id = UUID()
+    var name = "Screen"
+    var sourceId: String?
+    var receiverId: String?          // a receiver's deviceId
+    var width = 1920
+    var height = 1080
+    var fps = 60
+    var bitrateKbps = 20_000
+    var fit = Fit.fill
+    var flip = Flip.auto
+    var brightness = 0.0
+    var contrast = 1.0
+    var gamma = 1.0
+    var latencyMode = "asap"
+    var targetDelayMs = 100
+    var displayLatencyMs = 0
+    var blackout = false
+    var maxUnackedFrames = 3
+
+    var encoderSettings: H264Encoder.Settings {
+        .init(width: width, height: height, fps: fps, bitrateKbps: bitrateKbps)
+    }
+
+    func streamStart(streamId: UInt32) -> [String: Any] {
+        ["streamId": Int(streamId), "codec": "h264", "width": width, "height": height, "fps": fps,
+         "bitrateKbps": bitrateKbps, "latencyMode": latencyMode, "targetDelayMs": targetDelayMs,
+         "displayLatencyMs": displayLatencyMs]
+    }
+}
+
+struct PipelineStats {
+    var renderFPS = 0.0
+    var encodeFPS = 0.0
+    var encodeMs = 0.0          // source frame taken → encoded access unit ready
+    var gpuMs = 0.0             // composite + NV12 on the GPU
+    var kbps = 0.0
+    var keyframes = 0
+    var encoderNote = ""
+}
+
+/// One screen: its own thread wakes on each new source frame, composites it into the screen
+/// texture, converts it to NV12 straight into an encoder buffer (one command buffer), encodes it
+/// in hardware and offers the result to every projector showing this screen.
+final class ScreenPipeline: @unchecked Sendable {
+    let id: UUID
+    let config: LockBox<ScreenConfig>
+    let receivers = LockBox<[ReceiverConnection]>([])
+    /// The latest composited screen texture, for the preview.
+    let latestOutput = LockBox<MTLTexture?>(nil)
+
+    private let gpu: GPU
+    private let globalBlackout: LockBox<Bool>
+    private let source = LockBox<VideoSource?>(nil)
+    private let wake = DispatchSemaphore(value: 0)
+    private let running = LockBox(true)
+    private let token = UUID()
+    private let encoderBox = LockBox<H264Encoder?>(nil)
+    private let streamIdBox = LockBox<UInt32>(UInt32.random(in: 1...UInt32.max))
+    private var outputs: [MTLTexture] = []
+    private var ring = 0
+    private var frameNumber: UInt32 = 0
+    private var lastFrameUs: UInt64 = 0
+    private let window = LockBox((start: StudioClock.nowUs(), rendered: 0, encoded: 0, bytes: 0, encodeMsSum: 0.0, gpuMsSum: 0.0, gpuN: 0, keyframes: 0))
+
+    init(config: ScreenConfig, gpu: GPU, globalBlackout: LockBox<Bool>) {
+        id = config.id
+        self.config = LockBox(config)
+        self.gpu = gpu
+        self.globalBlackout = globalBlackout
+        let t = Thread { [weak self] in self?.run() }
+        t.name = "ParticleMapper.screen"
+        t.qualityOfService = .userInteractive
+        t.start()
+    }
+
+    func stop() {
+        running.set(false)
+        source.get()?.stopObserving(token)
+        wake.signal()
+        for r in receivers.get() { r.stopStream() }
+        encoderBox.get()?.invalidate()
+    }
+
+    func setSource(_ s: VideoSource?) {
+        if s === source.get() { return }
+        source.get()?.stopObserving(token)
+        source.set(s)
+        s?.observe(token) { [weak self] in self?.wake.signal() }
+    }
+
+    /// Main thread. Settings changed: restart the stream if the encoder must change; otherwise
+    /// apply live (bitrate) or tell the receivers (timing).
+    func update(_ new: ScreenConfig) {
+        let old = config.get()
+        config.set(new)
+        if old.encoderSettings != new.encoderSettings {
+            restartStreams()
+        }
+        if old.latencyMode != new.latencyMode || old.targetDelayMs != new.targetDelayMs || old.displayLatencyMs != new.displayLatencyMs {
+            for r in receivers.get() {
+                r.sendCommand(["cmd": "timing", "latencyMode": new.latencyMode,
+                               "targetDelayMs": new.targetDelayMs, "displayLatencyMs": new.displayLatencyMs])
+            }
+        }
+        for r in receivers.get() { r.maxUnackedFrames.set(new.maxUnackedFrames) }
+        wake.signal()
+    }
+
+    func attach(_ r: ReceiverConnection) {
+        guard !receivers.get().contains(where: { $0 === r }) else { return }
+        receivers.mutate { $0.append(r) }
+        r.maxUnackedFrames.set(config.get().maxUnackedFrames)
+        r.startStream(streamId: streamIdBox.get(), config: config.get().streamStart(streamId: streamIdBox.get()))
+        encoderBox.get()?.requestKeyframe()
+        wake.signal()
+    }
+
+    func detach(_ r: ReceiverConnection) {
+        receivers.mutate { $0.removeAll { $0 === r } }
+        r.stopStream()
+    }
+
+    func requestKeyframe() { encoderBox.get()?.requestKeyframe() }
+
+    /// New encoder settings: new stream id, receivers get a fresh STREAM_START.
+    private func restartStreams() {
+        encoderBox.set(nil)  // the render thread builds a new one with the new settings
+        let sid = UInt32.random(in: 1...UInt32.max)
+        streamIdBox.set(sid)
+        let start = config.get().streamStart(streamId: sid)
+        for r in receivers.get() { r.startStream(streamId: sid, config: start) }
+    }
+
+    func takeStats() -> PipelineStats {
+        let now = StudioClock.nowUs()
+        let note: String
+        if let e = encoderBox.get() {
+            note = "H.264 HW" + (e.lowLatencyRateControl ? ", low-latency RC" : "")
+        } else {
+            note = "encoder idle"
+        }
+        return window.mutate { w in
+            let secs = max(Double(now - w.start) / 1_000_000, 0.001)
+            let s = PipelineStats(renderFPS: Double(w.rendered) / secs, encodeFPS: Double(w.encoded) / secs,
+                                  encodeMs: w.encoded > 0 ? w.encodeMsSum / Double(w.encoded) : 0,
+                                  gpuMs: w.gpuN > 0 ? w.gpuMsSum / Double(w.gpuN) : 0,
+                                  kbps: Double(w.bytes) * 8 / 1000 / secs, keyframes: w.keyframes, encoderNote: note)
+            w = (now, 0, 0, 0, 0, 0, 0, 0)
+            return s
+        }
+    }
+
+    // MARK: render thread
+
+    private func run() {
+        while running.get() {
+            // Wake on a new source frame, or at 10 Hz so blackout and settings still go out.
+            _ = wake.wait(timeout: .now() + .milliseconds(100))
+            while wake.wait(timeout: .now()) == .success {} // coalesce: only the newest frame matters
+            guard running.get() else { break }
+            let cfg = config.get()
+            let now = StudioClock.nowUs()
+            let minInterval = UInt64(1_000_000 / Double(max(cfg.fps, 1)) * 0.85)
+            if now - lastFrameUs < minInterval { continue }
+            lastFrameUs = now
+            autoreleasepool { renderFrame(cfg, captureUs: now) }
+        }
+    }
+
+    private func ensureOutputs(_ cfg: ScreenConfig) {
+        if let first = outputs.first, first.width == cfg.width, first.height == cfg.height { return }
+        outputs = (0..<3).compactMap { gpu.makeScreenTexture(width: cfg.width, height: cfg.height, label: "\(cfg.name) \($0)") }
+    }
+
+    private func ensureEncoder(_ cfg: ScreenConfig) -> H264Encoder? {
+        if let e = encoderBox.get(), e.settings == cfg.encoderSettings { return e }
+        do {
+            let e = try H264Encoder(settings: cfg.encoderSettings)
+            e.onFrame = { [weak self] frame in self?.deliver(frame) }
+            encoderBox.set(e)
+            return e
+        } catch {
+            Log.video.error("\(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    private func renderFrame(_ cfg: ScreenConfig, captureUs: UInt64) {
+        ensureOutputs(cfg)
+        guard outputs.count == 3, let cb = gpu.queue.makeCommandBuffer() else { return }
+        let out = outputs[ring]
+        ring = (ring + 1) % outputs.count
+
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = out
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let src = source.get()
+        if !(cfg.blackout || globalBlackout.get()), let src, let tex = src.currentTexture() {
+            var u = Self.uniforms(cfg, sourceWidth: tex.width, sourceHeight: tex.height, defaultFlip: src.defaultFlip)
+            enc.setRenderPipelineState(gpu.composite)
+            enc.setVertexBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
+            enc.setFragmentBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
+            enc.setFragmentTexture(tex, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        enc.endEncoding()
+
+        var keepAlive: [CVMetalTexture] = []
+        var encodeTarget: (H264Encoder, CVPixelBuffer)?
+        let streaming = receivers.get().contains { $0.isStreaming }
+        if streaming, let encoder = ensureEncoder(cfg), let pool = encoder.pixelBufferPool {
+            var pb: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+            if let pb, let planes = planeTextures(pb, width: cfg.width, height: cfg.height),
+               let ce = cb.makeComputeCommandEncoder() {
+                keepAlive = [planes.0, planes.1]
+                ce.setComputePipelineState(gpu.nv12)
+                ce.setTexture(out, index: 0)
+                ce.setTexture(CVMetalTextureGetTexture(planes.0), index: 1)
+                ce.setTexture(CVMetalTextureGetTexture(planes.1), index: 2)
+                let w = gpu.nv12.threadExecutionWidth
+                let h = gpu.nv12.maxTotalThreadsPerThreadgroup / w
+                ce.dispatchThreads(MTLSize(width: (cfg.width + 1) / 2, height: (cfg.height + 1) / 2, depth: 1),
+                                   threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+                ce.endEncoding()
+                encodeTarget = (encoder, pb)
+            }
+        }
+        frameNumber &+= 1
+        let number = frameNumber
+        cb.addCompletedHandler { [weak self] buffer in
+            _ = keepAlive
+            guard let self else { return }
+            let gpuMs = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            self.window.mutate { $0.rendered += 1; $0.gpuMsSum += gpuMs; $0.gpuN += 1 }
+            self.latestOutput.set(out)
+            if let (encoder, pb) = encodeTarget { encoder.encode(pb, frameNumber: number, captureUs: captureUs) }
+        }
+        cb.commit()
+    }
+
+    private func planeTextures(_ pb: CVPixelBuffer, width: Int, height: Int) -> (CVMetalTexture, CVMetalTexture)? {
+        let attrs = [kCVMetalTextureUsage: NSNumber(value: MTLTextureUsage([.shaderRead, .shaderWrite]).rawValue)] as CFDictionary
+        var y: CVMetalTexture?
+        var c: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(nil, gpu.textureCache, pb, attrs, .r8Unorm, width, height, 0, &y)
+        CVMetalTextureCacheCreateTextureFromImage(nil, gpu.textureCache, pb, attrs, .rg8Unorm, width / 2, height / 2, 1, &c)
+        guard let y, let c else { return nil }
+        return (y, c)
+    }
+
+    /// Encoder thread: offer the frame to every projector on this screen.
+    private func deliver(_ frame: EncodedFrame) {
+        let sid = streamIdBox.get()
+        let flags = (frame.isKeyframe ? Wire.flagKeyframe : 0) | (frame.hasParameterSets ? Wire.flagParameterSets : 0)
+        let message = Wire.video(streamId: sid, frameNumber: frame.frameNumber, captureTimeUs: frame.captureUs,
+                                 flags: flags, codec: Wire.codecH264, accessUnit: frame.data)
+        var needKey = false
+        for r in receivers.get() {
+            if r.offerVideo(message, streamId: sid, frameNumber: frame.frameNumber, isKeyframe: frame.isKeyframe) == .droppedNeedsKeyframe {
+                needKey = true
+            }
+        }
+        if needKey { encoderBox.get()?.requestKeyframe() }
+        window.mutate {
+            $0.encoded += 1
+            $0.bytes += frame.data.count
+            $0.encodeMsSum += Double(frame.encodedUs - frame.captureUs) / 1000
+            if frame.isKeyframe { $0.keyframes += 1 }
+        }
+    }
+
+    /// Where the source lands in the screen (Phase 1: one full-frame slice with a fit mode).
+    static func uniforms(_ cfg: ScreenConfig, sourceWidth: Int, sourceHeight: Int, defaultFlip: Bool) -> CompositeUniforms {
+        var dst = SIMD4<Float>(0, 0, 1, 1)
+        var src = SIMD4<Float>(0, 0, 1, 1)
+        let sa = Float(sourceWidth) / Float(max(sourceHeight, 1))
+        let da = Float(cfg.width) / Float(max(cfg.height, 1))
+        switch cfg.fit {
+        case .stretch:
+            break
+        case .fit:
+            if sa > da { let h = da / sa; dst = SIMD4(0, (1 - h) / 2, 1, (1 + h) / 2) }
+            else { let w = sa / da; dst = SIMD4((1 - w) / 2, 0, (1 + w) / 2, 1) }
+        case .fill:
+            if sa > da { let w = da / sa; src = SIMD4((1 - w) / 2, 0, (1 + w) / 2, 1) }
+            else { let h = sa / da; src = SIMD4(0, (1 - h) / 2, 1, (1 + h) / 2) }
+        }
+        let flip: Bool
+        switch cfg.flip {
+        case .auto: flip = defaultFlip
+        case .on: flip = true
+        case .off: flip = false
+        }
+        if flip { src = SIMD4(src.x, src.w, src.z, src.y) }
+        return CompositeUniforms(dstRect: dst, srcRect: src, brightness: Float(cfg.brightness),
+                                 contrast: Float(cfg.contrast), gamma: Float(cfg.gamma), opacity: 1)
+    }
+}

@@ -1,0 +1,3 @@
+studio/build/
+studio/*.xcodeproj
+.DS_Store
