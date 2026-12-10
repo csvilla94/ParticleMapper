@@ -15,3 +15,5 @@ receiver-android/local.properties
 *.jks
 !receiver-android/app/debug-shared.keystore
 *.h264
+dist/
+receiver-android/.kotlin/
