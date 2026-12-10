@@ -70,6 +70,8 @@ final class ScreenPipeline: @unchecked Sendable {
     private var ring = 0
     private var frameNumber: UInt32 = 0
     private var lastFrameUs: UInt64 = 0
+    /// Frames handed to the encoder and not yet offered to projectors: frameNumber → when (us).
+    private let pendingEncode = LockBox<[UInt32: UInt64]>([:])
     private let window = LockBox((start: StudioClock.nowUs(), rendered: 0, encoded: 0, bytes: 0, encodeMsSum: 0.0, gpuMsSum: 0.0, gpuN: 0, keyframes: 0))
 
     init(config: ScreenConfig, gpu: GPU, globalBlackout: LockBox<Bool>) {
@@ -220,8 +222,15 @@ final class ScreenPipeline: @unchecked Sendable {
 
         var keepAlive: [CVMetalTexture] = []
         var encodeTarget: (H264Encoder, CVPixelBuffer)?
-        let streaming = receivers.get().contains { $0.isStreaming }
-        if streaming, let encoder = ensureEncoder(cfg), let pool = encoder.pixelBufferPool {
+        let live = receivers.get().filter { $0.isStreaming }
+        // Hold the frame back (render it for the preview, but do not encode it) while any
+        // projector's window is full. Every projector is asked so each one counts its own.
+        let pending = pendingEncode.mutate { p -> Int in
+            p = p.filter { captureUs &- $0.value < 500_000 }   // encoder lost a frame
+            return p.count
+        }
+        let room = live.map { $0.hasRoom(pending: pending) }.allSatisfy { $0 }
+        if !live.isEmpty, room, let encoder = ensureEncoder(cfg), let pool = encoder.pixelBufferPool {
             var pb: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
             if let pb, let planes = planeTextures(pb, width: cfg.width, height: cfg.height),
@@ -241,6 +250,7 @@ final class ScreenPipeline: @unchecked Sendable {
         }
         frameNumber &+= 1
         let number = frameNumber
+        if encodeTarget != nil { pendingEncode.mutate { $0[number] = captureUs } }
         cb.addCompletedHandler { [weak self] buffer in
             _ = keepAlive
             guard let self else { return }
@@ -264,6 +274,7 @@ final class ScreenPipeline: @unchecked Sendable {
 
     /// Encoder thread: offer the frame to every projector on this screen.
     private func deliver(_ frame: EncodedFrame) {
+        pendingEncode.mutate { $0[frame.frameNumber] = nil }
         let sid = streamIdBox.get()
         let flags = (frame.isKeyframe ? Wire.flagKeyframe : 0) | (frame.hasParameterSets ? Wire.flagParameterSets : 0)
         let message = Wire.video(streamId: sid, frameNumber: frame.frameNumber, captureTimeUs: frame.captureUs,

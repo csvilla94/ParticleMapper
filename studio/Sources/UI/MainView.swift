@@ -279,10 +279,10 @@ struct ProjectorsPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if p.state == .streaming {
-                Text(String(format: "render %.0f fps · decode %.0f fps · net %.1f ms · decode %.1f ms · end-to-end %.1f ms (max %.1f) · rtt %.1f ms · ack %.1f ms · sent %.1f Mbit/s · dropped studio %d / projector %.0f · late %.0f · queue %.0f · %@",
+                Text(String(format: "render %.0f fps · decode %.0f fps · net %.1f ms · decode %.1f ms · end-to-end %.1f ms (max %.1f) · rtt %.1f ms · ack %.1f ms · sent %.1f Mbit/s · held %d · dropped studio %d / projector %.0f · late %.0f · queue %.0f · %@",
                             num(fps, "render"), num(fps, "decode"), num(lat, "network"), num(lat, "decode"),
                             num(lat, "endToEnd"), num(lat, "endToEndMax"), num(clock, "rttUs") / 1000, p.send.ackMs,
-                            p.send.kbps / 1000, p.send.droppedFrames, num(p.stats, "dropped"), num(p.stats, "late"),
+                            p.send.kbps / 1000, p.send.heldFrames, p.send.droppedFrames, num(p.stats, "dropped"), num(p.stats, "late"),
                             num(p.stats, "queue"), (p.stats["decoder"] as? String) ?? ""))
                     .font(.system(.caption, design: .monospaced))
             }

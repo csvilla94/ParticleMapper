@@ -41,6 +41,8 @@ final class ReceiverConnection: @unchecked Sendable {
     struct SendStats {
         var sentFrames = 0
         var droppedFrames = 0
+        /// Frames not encoded because this projector still had a full window in flight.
+        var heldFrames = 0
         var kbps = 0.0
         var ackMs = 0.0
         var unacked = 0
@@ -55,6 +57,7 @@ final class ReceiverConnection: @unchecked Sendable {
         var inFlight: [UInt32: UInt64] = [:]   // frameNumber → send time (us)
         var sent = 0
         var dropped = 0
+        var held = 0
         var windowBytes = 0
         var windowStart = StudioClock.nowUs()
         var ackSum = 0.0
@@ -330,6 +333,21 @@ final class ReceiverConnection: @unchecked Sendable {
 
     var isStreaming: Bool { video.get().streaming }
 
+    /// Render thread, before a frame is encoded: is there room for one more frame, counting
+    /// `pending` frames already handed to the encoder but not yet offered? Skipping the encode
+    /// when there is not keeps the H.264 reference chain intact, so no keyframe is needed; a
+    /// drop after encoding (`offerVideo`) breaks it. A full window is counted as held back.
+    func hasRoom(pending: Int) -> Bool {
+        let now = StudioClock.nowUs()
+        let limit = maxUnackedFrames.get()
+        return video.mutate { v in
+            guard v.streaming, !v.waitingForKey else { return true }
+            v.inFlight = v.inFlight.filter { now - $0.value < 1_000_000 }
+            if v.inFlight.count + pending >= limit { v.held += 1; return false }
+            return true
+        }
+    }
+
     /// Encoder thread. Never blocks. `message` is the complete VIDEO message for `streamId`.
     func offerVideo(_ message: Data, streamId: UInt32, frameNumber: UInt32, isKeyframe: Bool) -> OfferResult {
         let now = StudioClock.nowUs()
@@ -375,7 +393,7 @@ final class ReceiverConnection: @unchecked Sendable {
         let now = StudioClock.nowUs()
         return video.mutate { v in
             let seconds = max(Double(now - v.windowStart) / 1_000_000, 0.001)
-            let s = SendStats(sentFrames: v.sent, droppedFrames: v.dropped,
+            let s = SendStats(sentFrames: v.sent, droppedFrames: v.dropped, heldFrames: v.held,
                               kbps: Double(v.windowBytes) * 8 / 1000 / seconds,
                               ackMs: v.ackCount > 0 ? v.ackSum / Double(v.ackCount) : 0,
                               unacked: v.inFlight.count)
