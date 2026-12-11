@@ -1,0 +1,81 @@
+{
+  "protocolVersion": 1,
+  "pairing": {
+    "pin": "123456",
+    "nonceS": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "nonceR": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "token": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "deviceId": "device-1",
+    "studioId": "studio-1",
+    "pinKey": "8ea731a8feedc9c77db39315032fecb3d2a0435a90de7fd55ba241b5817640ab",
+    "pinReceiverProof": "fe05038b7b784765c8b410ab1c68d6f35c17f754a55c2cb2e707e85fbafb78f4",
+    "pinStudioProof": "1dacce3b0f495a2a95d6a0ec38843e74333b815f4e45643a5ff9a0718f3013c8",
+    "wrappedToken": "0e3f45f855e3676a7d12b85fdd98f9f6f7803c655856127efa6705d6d41b3e6d",
+    "tokenReceiverProof": "0852b5288395b79de72e9ccd71eacee001801ae6f1b5026bfc672877c8f6ba17",
+    "tokenStudioProof": "84b5fd927624a0e230e46e7023c03bd5270d9c91f697bd65495ef4fded782e82"
+  },
+  "messages": {
+    "ping": {
+      "t0": 1234567890123,
+      "bytes": "00000009200000011f71fb04cb"
+    },
+    "pong": {
+      "t0": 1,
+      "t1": 1099511627776,
+      "t2": 1099511627781,
+      "bytes": "0000001921000000000000000100000100000000000000010000000005"
+    },
+    "video": {
+      "streamId": 7,
+      "frameNumber": 4242,
+      "captureTimeUs": 9876543210,
+      "flags": 3,
+      "codec": 1,
+      "accessUnit": "0000000167640028acd940780227e5c044000003000400000300f03c60c6580000000168ebe3cb22c00000000165888404ff",
+      "bytes": "00000047120000000700001092000000024cb016ea030100000000000167640028acd940780227e5c044000003000400000300f03c60c6580000000168ebe3cb22c00000000165888404ff"
+    },
+    "frameAck": {
+      "streamId": 7,
+      "frameNumber": 4242,
+      "bytes": "00000009140000000700001092"
+    },
+    "keyframeRequest": {
+      "json": {
+        "reason": "start"
+      },
+      "bytes": "00000013137b22726561736f6e223a227374617274227d"
+    }
+  },
+  "annexB": {
+    "accessUnit": "0000000167640028acd940780227e5c044000003000400000300f03c60c6580000000168ebe3cb22c00000000165888404ff",
+    "nalTypes": [
+      7,
+      8,
+      5
+    ]
+  },
+  "clockSync": {
+    "samples": [
+      [
+        1000,
+        501000,
+        501010,
+        1030
+      ],
+      [
+        2000,
+        502100,
+        502110,
+        2100
+      ],
+      [
+        3000,
+        503005,
+        503015,
+        3020
+      ]
+    ],
+    "expectedRttUs": 10,
+    "expectedOffsetUs": 500000
+  }
+}
