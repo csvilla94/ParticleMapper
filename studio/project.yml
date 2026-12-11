@@ -196,18 +196,35 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
 
   ParticleMapperStudioTests:
+    # Not hosted in the app: the test bundle compiles Studio's sources itself (all but the
+    # @main entry point), so tests never launch Studio. A hosted run hung before connecting
+    # (2026-12-10, Xcode 27.1).
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: Tests
+      - path: Sources
+        excludes:
+          - App/ParticleMapperApp.swift
+          - App/Info.plist
     dependencies:
-      - target: ParticleMapperStudio
+      - target: Syphon
+        embed: true
+        codeSign: true
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: VideoToolbox.framework
+      - sdk: CoreVideo.framework
+      - sdk: CoreMedia.framework
+      - sdk: Network.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.particlemapper.StudioTests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/ParticleMapper Studio.app/Contents/MacOS/ParticleMapper Studio
-        BUNDLE_LOADER: $(TEST_HOST)
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/App/BridgingHeader.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/Shaders
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @loader_path/../Frameworks
+        ENABLE_HARDENED_RUNTIME: NO
 
 schemes:
   ParticleMapperStudio:

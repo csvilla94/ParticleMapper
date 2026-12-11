@@ -1,5 +1,4 @@
 import XCTest
-@testable import ParticleMapper_Studio
 
 /// Checks the Swift implementation against protocol/test-vectors.json (made by tools/make_test_vectors.py).
 final class ProtocolVectorsTests: XCTestCase {
