@@ -10,8 +10,9 @@ struct MaskSection: View {
     var body: some View {
         Section("Masks") {
             HStack {
-                Button("Add rectangle") { add(.rectangle(name: nextName)) }
-                Button("Add circle") { add(.circle(name: nextName, aspect: Double(screen.width) / Double(max(screen.height, 1)))) }
+                Button(model.drawingMask ? "Cancel drawing" : "Draw shape") { model.drawingMask.toggle() }
+                Button("Rectangle") { add(.rectangle(name: ScreenMask.nextName(masks))) }
+                Button("Circle") { add(.circle(name: ScreenMask.nextName(masks), aspect: Double(screen.width) / Double(max(screen.height, 1)))) }
             }
             .disabled(masks.count >= ScreenMask.maxMasks)
             ForEach(masks) { m in
@@ -36,17 +37,11 @@ struct MaskSection: View {
                         Text("Soft edge")
                         Slider(value: bind(m, \.feather), in: 0...0.2)
                     }
-                    Text("Drag red points to shape it, the middle handle to move it. Click + to add a point; right-click a point to remove it.")
+                    Text("On the preview: drag a point to move it, drag anywhere on the line to pull out a new point, or drag inside the shape to move all of it. Click a point to select it, then Remove point.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-    }
-
-    private var nextName: String {
-        var n = masks.count + 1
-        while masks.contains(where: { $0.name == "Mask \(n)" }) { n += 1 }
-        return "Mask \(n)"
     }
 
     private func add(_ m: ScreenMask) {
@@ -69,48 +64,131 @@ struct MaskSection: View {
     }
 }
 
-/// Handles of one mask over the preview; the screen's other masks are outlined faintly.
+/// What a press on the preview grabs, in order of preference.
+enum MaskHit: Equatable {
+    case point(Int)
+    case edge(Int)      // the outline after point i: a new point is pulled out of it
+    case body
+
+    static let pointRadius = 18.0, edgeRadius = 10.0
+
+    static func test(_ m: ScreenMask, at p: CGPoint, frame: CGRect, pane: CGSize) -> MaskHit? {
+        func near(_ q: CGPoint) -> Double { hypot(q.x - p.x, q.y - p.y) }
+        let handles = m.points.map { CornerPinOverlay.reachable(CornerPinOverlay.place($0, frame), in: pane) }
+        if let i = handles.indices.min(by: { near(handles[$0]) < near(handles[$1]) }), near(handles[i]) <= pointRadius { return .point(i) }
+        let line = m.outline.map { CornerPinOverlay.place($0, frame) }
+        let perEdge = line.count / m.points.count
+        var best = (distance: Double.infinity, edge: 0)
+        for k in line.indices {
+            let a = line[k], b = line[(k + 1) % line.count]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / max(dx * dx + dy * dy, 1e-9)))
+            let d = near(CGPoint(x: a.x + dx * t, y: a.y + dy * t))
+            if d < best.distance { best = (d, k / perEdge) }
+        }
+        if best.distance <= edgeRadius, m.points.count < ScreenMask.maxPoints { return .edge(best.edge) }
+        // Even-odd, as the shader fills it (Path.contains misses when a point is level with p).
+        var inside = false
+        for k in line.indices {
+            let a = line[k], b = line[(k + 1) % line.count]
+            if (a.y > p.y) != (b.y > p.y), p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) { inside.toggle() }
+        }
+        return inside ? .body : nil
+    }
+}
+
+private func normalised(_ p: CGPoint, _ frame: CGRect) -> SIMD2<Double> {
+    SIMD2((p.x - frame.minX) / max(frame.width, 1), (p.y - frame.minY) / max(frame.height, 1))
+}
+
+private func maskFrame(_ cfg: ScreenConfig, _ pane: CGSize) -> CGRect {
+    CornerPinOverlay.frameRect(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), pane: pane)
+}
+
+private struct MaskDot: View {
+    var color = Color.red
+    var size = 16.0
+    var body: some View {
+        Circle().fill(color).overlay(Circle().stroke(.white, lineWidth: 1.5)).frame(width: size, height: size).allowsHitTesting(false)
+    }
+}
+
+/// Edits one mask over the preview; the screen's other masks are outlined faintly. One gesture
+/// covers the whole pane and grabs the nearest part, so nothing small has to be hit exactly.
 struct MaskOverlay: View {
-    @EnvironmentObject var model: AppModel
-    let screenId: UUID
+    @Binding var screen: ScreenConfig
     let maskId: UUID
+    @State private var selected: Int?
+    @State private var grab: Grab?
+
+    private struct Grab { var hit: MaskHit?; var center: SIMD2<Double>; var moved = false }
 
     var body: some View {
         GeometryReader { geo in
-            let cfg = model.binding(for: screenId) ?? ScreenConfig()
-            let rect = CornerPinOverlay.frameRect(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), pane: geo.size)
+            let rect = maskFrame(screen, geo.size)
             ZStack {
+                Color.clear
                 Path(rect).stroke(Color.white.opacity(0.5), lineWidth: 1)
-                ForEach((cfg.masks ?? []).filter { $0.id != maskId && $0.isValid }) { m in
+                ForEach((screen.masks ?? []).filter { $0.id != maskId && $0.isValid }) { m in
                     outline(m, rect).stroke(Color.red.opacity(0.4), lineWidth: 1)
                 }
-                if let m = cfg.masks?.first(where: { $0.id == maskId }), m.isValid {
-                    outline(m, rect).stroke(Color.red, lineWidth: 1.5)
+                if let m = mask {
+                    outline(m, rect).stroke(Color.red, lineWidth: 2)
                     if m.points.count < ScreenMask.maxPoints {
                         ForEach(m.points.indices, id: \.self) { i in
-                            Image(systemName: "plus.circle.fill").font(.system(size: 12))
-                                .foregroundStyle(.black, .white.opacity(0.85))
-                                .contentShape(Circle())
-                                .position(at(m.midpoint(after: i), rect, geo.size))
-                                .onTapGesture { edit { $0.insertPoint(after: i) } }
+                            MaskDot(color: .white.opacity(0.6), size: 8).position(at(m.midpoint(after: i), rect, geo.size))
                         }
                     }
-                    Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                        .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                        .padding(6).background(Circle().fill(Color.red.opacity(0.8))).contentShape(Circle())
-                        .position(at(m.center, rect, geo.size))
-                        .gesture(drag(rect) { p in edit { $0.moveCenter(to: p) } })
                     ForEach(m.points.indices, id: \.self) { i in
-                        Circle().fill(Color.red).overlay(Circle().stroke(.white, lineWidth: 1.5)).frame(width: 16, height: 16)
-                            .padding(4).contentShape(Circle())
-                            .contextMenu { Button("Remove point") { edit { $0.removePoint(i) } }.disabled(m.points.count <= 3) }
-                            .position(at(m.points[i], rect, geo.size))
-                            .gesture(drag(rect) { p in edit { $0.movePoint(i, to: p) } })
+                        MaskDot(color: selected == i ? .yellow : .red).position(at(m.points[i], rect, geo.size))
                     }
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { change($0, rect, geo.size) }
+                .onEnded { _ in grab = nil })
+            .overlay(alignment: .top) {
+                if let m = mask {
+                    HStack {
+                        Text("Drag a point, or pull a new one out of the line")
+                        Button("Remove point") {
+                            if let i = selected { edit { $0.removePoint(i) } }
+                            selected = nil
+                        }
+                        .disabled(selected == nil || m.points.count <= 3)
+                    }
+                    .font(.caption).padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(6)
+                }
+            }
         }
-        .coordinateSpace(name: "mask")
+    }
+
+    private var mask: ScreenMask? { screen.masks?.first { $0.id == maskId && $0.isValid } }
+
+    private func change(_ g: DragGesture.Value, _ rect: CGRect, _ pane: CGSize) {
+        guard let m = mask else { return }
+        if grab == nil {
+            var hit = MaskHit.test(m, at: g.startLocation, frame: rect, pane: pane)
+            if case .edge(let i) = hit {
+                edit { $0.insertPoint(at: normalised(g.startLocation, rect), after: i) }
+                hit = .point(i + 1)
+            }
+            if case .point(let i) = hit { selected = i } else { selected = nil }
+            grab = Grab(hit: hit, center: m.center)
+        }
+        guard var now = grab else { return }
+        // A click only selects; the point must not jump to the pointer.
+        if !now.moved {
+            guard hypot(g.translation.width, g.translation.height) > 2 else { return }
+            now.moved = true
+            grab = now
+        }
+        switch now.hit {
+        case .point(let i): edit { $0.movePoint(i, to: normalised(g.location, rect)) }
+        case .body: edit { $0.moveCenter(to: now.center + normalised(g.location, rect) - normalised(g.startLocation, rect)) }
+        case .edge, nil: break
+        }
     }
 
     private func at(_ p: SIMD2<Double>, _ rect: CGRect, _ pane: CGSize) -> CGPoint {
@@ -121,15 +199,53 @@ struct MaskOverlay: View {
         Path { p in p.addLines(m.outline.map { CornerPinOverlay.place($0, rect) }); p.closeSubpath() }
     }
 
-    private func drag(_ rect: CGRect, _ move: @escaping (SIMD2<Double>) -> Void) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named("mask")).onChanged { g in
-            move(SIMD2((g.location.x - rect.minX) / max(rect.width, 1), (g.location.y - rect.minY) / max(rect.height, 1)))
-        }
-    }
-
     private func edit(_ change: (inout ScreenMask) -> Void) {
-        guard var s = model.binding(for: screenId), let i = s.masks?.firstIndex(where: { $0.id == maskId }) else { return }
-        change(&s.masks![i])
-        model.update(s)
+        guard let i = screen.masks?.firstIndex(where: { $0.id == maskId }) else { return }
+        change(&screen.masks![i])
+    }
+}
+
+/// Draws a new outline point by point. Clicking the first point again (or Finish) closes it.
+struct MaskDrawOverlay: View {
+    let screen: ScreenConfig
+    /// The finished outline, or nil when cancelled.
+    let done: ([SIMD2<Double>]?) -> Void
+    @State private var points: [SIMD2<Double>] = []
+    @State private var pointer: CGPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            let rect = maskFrame(screen, geo.size)
+            let placed = points.map { CornerPinOverlay.place($0, rect) }
+            ZStack {
+                Color.clear
+                Path(rect).stroke(Color.white.opacity(0.5), lineWidth: 1)
+                Path { $0.addLines(placed + (points.isEmpty ? [] : [pointer].compactMap { $0 })) }.stroke(Color.red, lineWidth: 2)
+                ForEach(placed.indices, id: \.self) { i in
+                    MaskDot(color: i == 0 && points.count >= 3 ? .green : .red).position(placed[i])
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                if case .active(let p) = phase { pointer = p } else { pointer = nil }
+            }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onEnded { g in
+                if points.count >= 3, let first = placed.first, hypot(first.x - g.location.x, first.y - g.location.y) <= MaskHit.pointRadius {
+                    done(points)
+                } else {
+                    points.append(normalised(g.location, rect))
+                    if points.count == ScreenMask.maxPoints { done(points) }
+                }
+            })
+            .overlay(alignment: .top) {
+                HStack {
+                    Text(points.count < 3 ? "Click around the area to outline it" : "Click the green point to close the shape")
+                    Button("Undo point") { points.removeLast() }.disabled(points.isEmpty)
+                    Button("Finish") { done(points) }.disabled(points.count < 3)
+                    Button("Cancel") { done(nil) }
+                }
+                .font(.caption).padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(6)
+            }
+        }
     }
 }

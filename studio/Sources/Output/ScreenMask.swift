@@ -29,6 +29,12 @@ struct ScreenMask: Codable, Equatable, Identifiable {
         })
     }
 
+    static func nextName(_ masks: [ScreenMask]) -> String {
+        var n = masks.count + 1
+        while masks.contains(where: { $0.name == "Mask \(n)" }) { n += 1 }
+        return "Mask \(n)"
+    }
+
     /// A damaged project file must not reach the GPU.
     var isValid: Bool {
         (3...Self.maxPoints).contains(points.count) && feather.isFinite && points.allSatisfy { $0.x.isFinite && $0.y.isFinite }
@@ -52,9 +58,9 @@ struct ScreenMask: Codable, Equatable, Identifiable {
         for i in points.indices { points[i] += d }
     }
 
-    mutating func insertPoint(after i: Int) {
-        guard points.indices.contains(i), points.count < Self.maxPoints else { return }
-        points.insert(midpoint(after: i), at: i + 1)
+    mutating func insertPoint(at p: SIMD2<Double>, after i: Int) {
+        guard points.indices.contains(i), points.count < Self.maxPoints, p.x.isFinite, p.y.isFinite else { return }
+        points.insert(Self.clamp(p), at: i + 1)
     }
 
     mutating func removePoint(_ i: Int) {

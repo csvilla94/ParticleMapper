@@ -6,7 +6,7 @@ import XCTest
 final class ScreenMaskTests: XCTestCase {
     func testEditing() {
         var m = ScreenMask.rectangle(name: "a")
-        m.insertPoint(after: 3)
+        m.insertPoint(at: m.midpoint(after: 3), after: 3)
         XCTAssertEqual(m.points.count, 5)
         XCTAssertLessThan(simd_distance(m.points[4], SIMD2(0.35, 0.5)), 1e-9)
         m.removePoint(4); m.removePoint(0); m.removePoint(0)

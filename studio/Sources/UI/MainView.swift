@@ -18,14 +18,29 @@ struct MainView: View {
                             let maskId = model.editingMaskId.flatMap { m in
                                 id.flatMap { model.binding(for: $0) }?.masks?.contains { $0.id == m } == true ? m : nil
                             }
-                            let editing = id != nil && (model.editingCorners || maskId != nil)
+                            let editing = id != nil && (model.editingCorners || maskId != nil || model.drawingMask)
                             let scale = editing ? CornerPinOverlay.editScale : 1
                             ZStack {
                                 Color.black
                                 PreviewView(gpu: model.gpu, pipeline: model.pipeline(for: model.selectedScreenId))
                                     .frame(width: geo.size.width * scale, height: geo.size.height * scale)
                                 if model.editingCorners, let id { CornerPinOverlay(screenId: id) }
-                                if let maskId, let id { MaskOverlay(screenId: id, maskId: maskId) }
+                                if let id, let cfg = model.binding(for: id) {
+                                    if let maskId {
+                                        MaskOverlay(screen: Binding(get: { model.binding(for: id) ?? cfg }, set: { model.update($0) }), maskId: maskId)
+                                            .id(maskId)
+                                    } else if model.drawingMask {
+                                        MaskDrawOverlay(screen: cfg) { points in
+                                            model.drawingMask = false
+                                            guard let points, var s = model.binding(for: id) else { return }
+                                            let m = ScreenMask(name: ScreenMask.nextName(s.masks ?? []), points: points)
+                                            s.masks = (s.masks ?? []) + [m]
+                                            model.update(s)
+                                            model.editingMaskId = m.id
+                                        }
+                                        .id(id)
+                                    }
+                                }
                             }
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
