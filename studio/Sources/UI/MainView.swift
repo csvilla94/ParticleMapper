@@ -171,14 +171,26 @@ struct ScreenInspector: View {
                 }
                 Toggle("Blackout this screen", isOn: screen.blackout)
             }
-            Section("Corner-pin") {
-                Toggle("Edit corners (drag the handles on the preview)", isOn: $model.editingCorners)
+            Section("Warp") {
+                Toggle("Edit warp (drag the handles on the preview)", isOn: $model.editingCorners)
+                Picker("Points", selection: Binding(
+                    get: { screen.wrappedValue.mesh?.n ?? 2 },
+                    set: { n in
+                        let old = screen.wrappedValue.mesh
+                        screen.wrappedValue.mesh = n == 2 ? nil : (old.map { $0.isValid ? $0.resampled(to: n) : WarpMesh(n: n) } ?? WarpMesh(n: n))
+                        if n != 2 { model.editingCorners = true }
+                    })) {
+                    Text("Corners only").tag(2)
+                    ForEach(WarpMesh.sizes, id: \.self) { Text("\($0) × \($0)").tag($0) }
+                }
                 HStack {
-                    Text(screen.wrappedValue.isCornerPinned ? "Warped" : "Full screen (no warp)")
+                    Text(screen.wrappedValue.isCornerPinned || screen.wrappedValue.activeMesh != nil ? "Warped" : "Full screen (no warp)")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Reset corners") { screen.wrappedValue.corners = nil }
                         .disabled(screen.wrappedValue.corners == nil)
+                    Button("Reset points") { screen.wrappedValue.mesh = screen.wrappedValue.mesh.map { WarpMesh(n: $0.n) } }
+                        .disabled(screen.wrappedValue.activeMesh == nil)
                 }
             }
             Section("Output") {
@@ -347,7 +359,8 @@ struct PINSheet: View {
     }
 }
 
-/// Four draggable corner handles over the preview. The preview shows the screen aspect-fit, so the
+/// Draggable warp handles over the preview: four corners (yellow) and, when the screen has a
+/// mesh, its intermediate points (cyan). The preview shows the screen aspect-fit, so the
 /// handles sit on that fitted rectangle; dragging one writes the screen's corners (normalised).
 struct CornerPinOverlay: View {
     @EnvironmentObject var model: AppModel
@@ -363,6 +376,21 @@ struct CornerPinOverlay: View {
             ZStack {
                 Path { p in p.addLines(pts); p.closeSubpath() }
                     .stroke(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                if let mesh = cfg.mesh, mesh.isValid, let pin = CornerPin(k) {
+                    meshLines(mesh, pin, rect).stroke(Color.cyan.opacity(0.7), lineWidth: 1)
+                    ForEach((0..<mesh.n * mesh.n).filter { !mesh.isCorner($0) }, id: \.self) { i in
+                        Circle().fill(Color.cyan.opacity(0.85)).frame(width: 14, height: 14)
+                            .padding(5).contentShape(Circle())
+                            .position(Self.place(pin.map(mesh.point(i)), rect))
+                            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("cornerpin")).onChanged { g in
+                                guard var s = model.binding(for: screenId), s.mesh?.n == mesh.n,
+                                      let p = pin.unmap((g.location.x - rect.minX) / max(rect.width, 1),
+                                                        (g.location.y - rect.minY) / max(rect.height, 1)) else { return }
+                                s.mesh?.move(i, to: p)
+                                model.update(s)
+                            })
+                    }
+                }
                 ForEach(0..<4, id: \.self) { i in
                     ZStack {
                         Circle().fill(Color.yellow.opacity(0.85)).frame(width: 22, height: 22)
@@ -381,6 +409,22 @@ struct CornerPinOverlay: View {
             }
         }
         .coordinateSpace(name: "cornerpin")
+    }
+
+    private static func place(_ p: SIMD2<Double>, _ r: CGRect) -> CGPoint {
+        CGPoint(x: r.minX + p.x * r.width, y: r.minY + p.y * r.height)
+    }
+
+    private func meshLines(_ mesh: WarpMesh, _ pin: CornerPin, _ rect: CGRect) -> Path {
+        Path { path in
+            let steps = (mesh.n - 1) * 8
+            for line in 0..<mesh.n {
+                let fixed = Double(line) / Double(mesh.n - 1)
+                let along = (0...steps).map { Double($0) / Double(steps) }
+                path.addLines(along.map { Self.place(pin.map(mesh.evaluate($0, fixed)), rect) })
+                path.addLines(along.map { Self.place(pin.map(mesh.evaluate(fixed, $0)), rect) })
+            }
+        }
     }
 
     static func fitted(aspect: Double, in size: CGSize) -> CGRect {

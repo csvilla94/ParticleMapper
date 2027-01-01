@@ -25,6 +25,13 @@ vertex QuadOut compositeVertex(uint vid [[vertex_id]], constant CompositeUniform
     return o;
 }
 
+vertex QuadOut meshVertex(uint vid [[vertex_id]], const device MeshVertex* v [[buffer(0)]]) {
+    QuadOut o;
+    o.position = v[vid].position;
+    o.uvq = float3(v[vid].uv.xy, 1.0);
+    return o;
+}
+
 fragment float4 compositeFragment(QuadOut in [[stage_in]],
                                   texture2d<float> source [[texture(0)]],
                                   constant CompositeUniforms& u [[buffer(0)]]) {

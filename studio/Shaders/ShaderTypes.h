@@ -24,6 +24,12 @@ typedef struct {
     uint32_t pad0, pad1, pad2;
 } CompositeUniforms;
 
+/// A warped screen's vertex: clip-space position (homogeneous) and source uv in uv.xy.
+typedef struct {
+    simd_float4 position;
+    simd_float4 uv;
+} MeshVertex;
+
 typedef struct {
     uint32_t mode;      // 0 = test card, 1 = latency clock
     uint32_t frame;     // frame counter

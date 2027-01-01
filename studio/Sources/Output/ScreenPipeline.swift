@@ -37,6 +37,9 @@ struct ScreenConfig: Codable, Equatable, Identifiable {
     /// as [TLx, TLy, TRx, TRy, BRx, BRy, BLx, BLy]. nil = the whole screen (no warp).
     /// Optional so older projects load.
     var corners: [Double]?
+    /// Intermediate warp points inside the corners; nil = corners only. Optional, as above.
+    var mesh: WarpMesh?
+    var activeMesh: WarpMesh? { mesh.flatMap { $0.isValid && !$0.isFlat ? $0 : nil } }
     static let defaultCorners: [Double] = [0, 0, 1, 0, 1, 1, 0, 1]
     var isCornerPinned: Bool { corners.map { $0.count == 8 && $0 != Self.defaultCorners } ?? false }
 
@@ -83,6 +86,8 @@ final class ScreenPipeline: @unchecked Sendable {
     private let streamIdBox = LockBox<UInt32>(UInt32.random(in: 1...UInt32.max))
     private var outputs: [MTLTexture] = []
     private var ring = 0
+    /// The warped screen's triangles, rebuilt only when the warp or the fit changes (render thread).
+    private var meshCache: (mesh: WarpMesh, corners: [Double], dst: SIMD4<Float>, src: SIMD4<Float>, buffer: MTLBuffer, count: Int)?
     private var frameNumber: UInt32 = 0
     private var lastFrameUs: UInt64 = 0
     /// Frames handed to the encoder and not yet offered to projectors: frameNumber → when (us).
@@ -234,11 +239,17 @@ final class ScreenPipeline: @unchecked Sendable {
         let src = source.get()
         if !(cfg.blackout || globalBlackout.get()), let src, let tex = src.currentTexture() {
             var u = Self.uniforms(cfg, sourceWidth: tex.width, sourceHeight: tex.height, defaultFlip: src.defaultFlip)
-            enc.setRenderPipelineState(gpu.composite)
-            enc.setVertexBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
             enc.setFragmentBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
             enc.setFragmentTexture(tex, index: 0)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            if let mesh = cfg.activeMesh, let (buffer, count) = meshBuffer(mesh, cfg: cfg, u: u) {
+                enc.setRenderPipelineState(gpu.meshComposite)
+                enc.setVertexBuffer(buffer, offset: 0, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: count)
+            } else {
+                enc.setRenderPipelineState(gpu.composite)
+                enc.setVertexBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
         }
         enc.endEncoding()
 
@@ -287,6 +298,17 @@ final class ScreenPipeline: @unchecked Sendable {
             if let (encoder, pb) = encodeTarget { encoder.encode(pb, frameNumber: number, captureUs: captureUs) }
         }
         cb.commit()
+    }
+
+    /// A new buffer per change: frames still on the GPU keep the one they were encoded with.
+    private func meshBuffer(_ mesh: WarpMesh, cfg: ScreenConfig, u: CompositeUniforms) -> (MTLBuffer, Int)? {
+        let corners = cfg.corners ?? ScreenConfig.defaultCorners
+        if let m = meshCache, m.mesh == mesh, m.corners == corners, m.dst == u.dstRect, m.src == u.srcRect { return (m.buffer, m.count) }
+        guard let pin = CornerPin(corners) else { return nil }
+        let v = mesh.vertices(dst: u.dstRect, src: u.srcRect, pin: pin)
+        guard let b = gpu.device.makeBuffer(bytes: v, length: v.count * MemoryLayout<MeshVertex>.stride, options: .storageModeShared) else { return nil }
+        meshCache = (mesh, corners, u.dstRect, u.srcRect, b, v.count)
+        return (b, v.count)
     }
 
     private func planeTextures(_ pb: CVPixelBuffer, width: Int, height: Int) -> (CVMetalTexture, CVMetalTexture)? {
@@ -382,6 +404,24 @@ struct CornerPin {
         a = x1 - x0 + g * x1; b = x3 - x0 + h * x3; c = x0
         d = y1 - y0 + g * y1; e = y3 - y0 + h * y3; f = y0
         self.g = g; self.h = h
+    }
+
+    /// (x·w, y·w, w) for a point of the unit square.
+    func homogeneous(_ p: SIMD2<Double>) -> SIMD3<Double> {
+        SIMD3(a * p.x + b * p.y + c, d * p.x + e * p.y + f, g * p.x + h * p.y + 1)
+    }
+
+    func map(_ p: SIMD2<Double>) -> SIMD2<Double> {
+        let q = homogeneous(p)
+        return SIMD2(q.x / q.z, q.y / q.z)
+    }
+
+    /// The unit-square point that lands on (x, y); nil where the map has no inverse.
+    func unmap(_ x: Double, _ y: Double) -> SIMD2<Double>? {
+        let m00 = a - g * x, m01 = b - h * x, m10 = d - g * y, m11 = e - h * y
+        let det = m00 * m11 - m01 * m10
+        guard abs(det) > 1e-12 else { return nil }
+        return SIMD2(((x - c) * m11 - m01 * (y - f)) / det, (m00 * (y - f) - (x - c) * m10) / det)
     }
 
     func map(_ u: Float, _ v: Float) -> SIMD2<Float> {

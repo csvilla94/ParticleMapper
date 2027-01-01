@@ -7,6 +7,7 @@ final class GPU: @unchecked Sendable {
     let queue: MTLCommandQueue
     let library: MTLLibrary
     let composite: MTLRenderPipelineState
+    let meshComposite: MTLRenderPipelineState
     let nv12: MTLComputePipelineState
     let pattern: MTLComputePipelineState
     let textureCache: CVMetalTextureCache
@@ -27,6 +28,9 @@ final class GPU: @unchecked Sendable {
         rp.fragmentFunction = library.makeFunction(name: "compositeFragment")
         rp.colorAttachments[0].pixelFormat = Self.screenFormat
         composite = try device.makeRenderPipelineState(descriptor: rp)
+        rp.label = "mesh composite"
+        rp.vertexFunction = library.makeFunction(name: "meshVertex")
+        meshComposite = try device.makeRenderPipelineState(descriptor: rp)
 
         guard let nv12Fn = library.makeFunction(name: "bgraToNV12"),
               let patternFn = library.makeFunction(name: "testPattern") else { throw StudioError.gpu("missing kernels") }
