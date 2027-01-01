@@ -40,6 +40,9 @@ struct ScreenConfig: Codable, Equatable, Identifiable {
     /// Intermediate warp points inside the corners; nil = corners only. Optional, as above.
     var mesh: WarpMesh?
     var activeMesh: WarpMesh? { mesh.flatMap { $0.isValid && !$0.isFlat ? $0 : nil } }
+    /// Shapes hidden from (or the only ones shown on) the screen. Optional, as above.
+    var masks: [ScreenMask]?
+    var activeMasks: [ScreenMask] { Array((masks ?? []).filter { $0.enabled && $0.isValid }.prefix(ScreenMask.maxMasks)) }
     static let defaultCorners: [Double] = [0, 0, 1, 0, 1, 1, 0, 1]
     var isCornerPinned: Bool { corners.map { $0.count == 8 && $0 != Self.defaultCorners } ?? false }
 
@@ -86,6 +89,7 @@ final class ScreenPipeline: @unchecked Sendable {
     private let streamIdBox = LockBox<UInt32>(UInt32.random(in: 1...UInt32.max))
     private var outputs: [MTLTexture] = []
     private var ring = 0
+    private let maskRenderer: MaskRenderer
     /// The warped screen's triangles, rebuilt only when the warp or the fit changes (render thread).
     private var meshCache: (mesh: WarpMesh, corners: [Double], dst: SIMD4<Float>, src: SIMD4<Float>, buffer: MTLBuffer, count: Int)?
     private var frameNumber: UInt32 = 0
@@ -101,6 +105,7 @@ final class ScreenPipeline: @unchecked Sendable {
         id = config.id
         self.config = LockBox(config)
         self.gpu = gpu
+        maskRenderer = MaskRenderer(gpu: gpu)
         self.globalBlackout = globalBlackout
         let t = Thread { [weak self] in self?.run() }
         t.name = "ParticleMapper.screen"
@@ -230,6 +235,7 @@ final class ScreenPipeline: @unchecked Sendable {
         let out = outputs[ring]
         ring = (ring + 1) % outputs.count
 
+        let mask = maskRenderer.prepare(cfg.activeMasks, width: out.width, height: out.height, in: cb)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = out
         pass.colorAttachments[0].loadAction = .clear
@@ -250,6 +256,7 @@ final class ScreenPipeline: @unchecked Sendable {
                 enc.setVertexBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
                 enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             }
+            if let mask { maskRenderer.apply(mask, in: enc) }
         }
         enc.endEncoding()
 

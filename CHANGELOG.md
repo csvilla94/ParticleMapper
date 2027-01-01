@@ -13,6 +13,7 @@ All notable changes. Dates are UTC.
   discarding it and waiting for a keyframe. Studio shows held-back frames as "held".
 
 ### Added
+- Studio: masks per screen. Add rectangles or circles that black out an area, or show the picture only inside them; drag, add and remove points, round the outline and soften the edge. Masks apply after the warp. Older projects load unchanged.
 - Studio: intermediate warp points. "Points" in the Warp section adds a 3×3, 4×4 or 5×5 grid between the corners; drag the cyan handles to bend edges and the middle smoothly. Corners still move the whole grid. Older projects load unchanged.
 - Studio: corner-pin per screen. Turn on "Edit corners" in the inspector and drag the four handles on the preview; the picture is warped with correct perspective before encoding. "Reset corners" returns to the full screen. Older projects load unchanged.
 - Studio writes its live stats to `~/Library/Application Support/ParticleMapper/stats.json` (latest) and `stats.jsonl` (history, rotated at 5 MB) once a second.

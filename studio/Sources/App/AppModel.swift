@@ -37,7 +37,9 @@ final class AppModel: ObservableObject, ReceiverConnectionDelegate {
     @Published var project: Project { didSet { projectChanged(oldValue) } }
     @Published var selectedScreenId: UUID?
     /// Corner handles are shown on the preview (for the selected screen) only while this is on.
-    @Published var editingCorners = false
+    @Published var editingCorners = false { didSet { if editingCorners { editingMaskId = nil } } }
+    /// The mask whose handles are shown on the preview; warp and mask editing exclude each other.
+    @Published var editingMaskId: UUID? { didSet { if editingMaskId != nil { editingCorners = false } } }
     @Published private(set) var projectors: [ProjectorRow] = []
     @Published private(set) var pipelineStats: [UUID: PipelineStats] = [:]
     @Published private(set) var serverStatus = ""

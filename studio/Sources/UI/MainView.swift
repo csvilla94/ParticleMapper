@@ -15,12 +15,17 @@ struct MainView: View {
                         GeometryReader { geo in
                             let id = model.selectedScreenId.flatMap { model.binding(for: $0)?.id }
                             // While editing, zoom out so handles beyond the frame stay in view.
-                            let scale = model.editingCorners && id != nil ? CornerPinOverlay.editScale : 1
+                            let maskId = model.editingMaskId.flatMap { m in
+                                id.flatMap { model.binding(for: $0) }?.masks?.contains { $0.id == m } == true ? m : nil
+                            }
+                            let editing = id != nil && (model.editingCorners || maskId != nil)
+                            let scale = editing ? CornerPinOverlay.editScale : 1
                             ZStack {
                                 Color.black
                                 PreviewView(gpu: model.gpu, pipeline: model.pipeline(for: model.selectedScreenId))
                                     .frame(width: geo.size.width * scale, height: geo.size.height * scale)
                                 if model.editingCorners, let id { CornerPinOverlay(screenId: id) }
+                                if let maskId, let id { MaskOverlay(screenId: id, maskId: maskId) }
                             }
                             .frame(width: geo.size.width, height: geo.size.height)
                             .clipped()
@@ -199,6 +204,7 @@ struct ScreenInspector: View {
                         .disabled(screen.wrappedValue.activeMesh == nil)
                 }
             }
+            MaskSection(screen: screen)
             Section("Output") {
                 Picker("Resolution", selection: Binding(
                     get: { "\(screen.wrappedValue.width)x\(screen.wrappedValue.height)" },
@@ -435,7 +441,7 @@ struct CornerPinOverlay: View {
         return CGPoint(x: max(m, min(p.x, pane.width - m)), y: max(m, min(p.y, pane.height - m)))
     }
 
-    private static func place(_ p: SIMD2<Double>, _ r: CGRect) -> CGPoint {
+    static func place(_ p: SIMD2<Double>, _ r: CGRect) -> CGPoint {
         CGPoint(x: r.minX + p.x * r.width, y: r.minY + p.y * r.height)
     }
 

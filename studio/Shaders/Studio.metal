@@ -130,3 +130,46 @@ kernel void testPattern(texture2d<float, access::write> out [[texture(0)]],
     }
     out.write(float4(c, 1.0), gid);
 }
+
+// MARK: - Masks
+
+/// Visibility of every pixel (1 = shown). "Hide" shapes remove what they cover; when there are
+/// "keep" shapes, only what at least one of them covers is shown. Edges are anti-aliased.
+kernel void maskRaster(texture2d<float, access::write> out [[texture(0)]],
+                       const device MaskShape* shapes [[buffer(0)]],
+                       const device float2* points [[buffer(1)]],
+                       constant uint& count [[buffer(2)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    const float2 p = float2(gid) + 0.5;
+    float shown = 1.0, kept = 0.0;
+    bool anyKeep = false;
+    for (uint m = 0; m < count; m++) {
+        const MaskShape s = shapes[m];
+        float d2 = INFINITY;
+        bool inside = false;
+        for (uint i = 0; i < s.count; i++) {
+            const float2 a = points[s.first + i], b = points[s.first + (i + 1) % s.count];
+            const float2 e = b - a, v = p - a;
+            const float2 near = v - e * saturate(dot(v, e) / max(dot(e, e), 1e-6));
+            d2 = min(d2, dot(near, near));
+            if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + e.x * (p.y - a.y) / e.y) inside = !inside;
+        }
+        const float dist = inside ? sqrt(d2) : -sqrt(d2);
+        const float cover = saturate(dist / max(s.featherPx, 1.0) + 0.5);
+        if (s.keep != 0) { anyKeep = true; kept = max(kept, cover); } else { shown *= 1.0 - cover; }
+    }
+    out.write(float4(anyKeep ? shown * kept : shown), gid);
+}
+
+struct MaskOut { float4 position [[position]]; };
+
+vertex MaskOut maskVertex(uint vid [[vertex_id]]) {
+    MaskOut o;   // one triangle covering the screen
+    o.position = float4(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0, 0.0, 1.0);
+    return o;
+}
+
+/// Alpha = visibility; blending multiplies the picture by it.
+fragment float4 maskFragment(MaskOut in [[stage_in]], texture2d<float, access::read> mask [[texture(0)]]) {
+    return float4(0.0, 0.0, 0.0, mask.read(uint2(in.position.xy)).r);
+}

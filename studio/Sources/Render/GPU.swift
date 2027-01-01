@@ -8,19 +8,22 @@ final class GPU: @unchecked Sendable {
     let library: MTLLibrary
     let composite: MTLRenderPipelineState
     let meshComposite: MTLRenderPipelineState
+    let maskApply: MTLRenderPipelineState
+    let maskRaster: MTLComputePipelineState
     let nv12: MTLComputePipelineState
     let pattern: MTLComputePipelineState
     let textureCache: CVMetalTextureCache
 
     static let screenFormat: MTLPixelFormat = .bgra8Unorm
 
-    init() throws {
+    /// `source`: shader source to compile instead of the app's library (unit tests have none).
+    init(source: String? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw StudioError.gpu("no Metal device") }
         guard let queue = device.makeCommandQueue() else { throw StudioError.gpu("no command queue") }
         queue.label = "ParticleMapper"
         self.device = device
         self.queue = queue
-        library = try device.makeDefaultLibrary(bundle: .main)
+        library = try source.map { try device.makeLibrary(source: $0, options: nil) } ?? device.makeDefaultLibrary(bundle: .main)
 
         let rp = MTLRenderPipelineDescriptor()
         rp.label = "composite"
@@ -31,9 +34,21 @@ final class GPU: @unchecked Sendable {
         rp.label = "mesh composite"
         rp.vertexFunction = library.makeFunction(name: "meshVertex")
         meshComposite = try device.makeRenderPipelineState(descriptor: rp)
+        rp.label = "mask"
+        rp.vertexFunction = library.makeFunction(name: "maskVertex")
+        rp.fragmentFunction = library.makeFunction(name: "maskFragment")
+        let blend = rp.colorAttachments[0]!
+        blend.isBlendingEnabled = true
+        blend.sourceRGBBlendFactor = .zero
+        blend.destinationRGBBlendFactor = .sourceAlpha
+        blend.sourceAlphaBlendFactor = .zero
+        blend.destinationAlphaBlendFactor = .one
+        maskApply = try device.makeRenderPipelineState(descriptor: rp)
 
         guard let nv12Fn = library.makeFunction(name: "bgraToNV12"),
+              let maskFn = library.makeFunction(name: "maskRaster"),
               let patternFn = library.makeFunction(name: "testPattern") else { throw StudioError.gpu("missing kernels") }
+        maskRaster = try device.makeComputePipelineState(function: maskFn)
         nv12 = try device.makeComputePipelineState(function: nv12Fn)
         pattern = try device.makeComputePipelineState(function: patternFn)
 
