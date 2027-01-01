@@ -12,13 +12,19 @@ struct MainView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        PreviewView(gpu: model.gpu, pipeline: model.pipeline(for: model.selectedScreenId))
-                            .background(Color.black)
-                            .overlay {
-                                if model.editingCorners, let id = model.selectedScreenId, model.binding(for: id) != nil {
-                                    CornerPinOverlay(screenId: id)
-                                }
+                        GeometryReader { geo in
+                            let id = model.selectedScreenId.flatMap { model.binding(for: $0)?.id }
+                            // While editing, zoom out so handles beyond the frame stay in view.
+                            let scale = model.editingCorners && id != nil ? CornerPinOverlay.editScale : 1
+                            ZStack {
+                                Color.black
+                                PreviewView(gpu: model.gpu, pipeline: model.pipeline(for: model.selectedScreenId))
+                                    .frame(width: geo.size.width * scale, height: geo.size.height * scale)
+                                if model.editingCorners, let id { CornerPinOverlay(screenId: id) }
                             }
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                        }
                         ScreenStatsBar()
                     }
                     Divider()
@@ -366,14 +372,18 @@ struct CornerPinOverlay: View {
     @EnvironmentObject var model: AppModel
     let screenId: UUID
     private static let labels = ["TL", "TR", "BR", "BL"]
+    /// Share of the pane the preview takes while editing; the rest is room around the frame.
+    static let editScale = 0.7
 
     var body: some View {
         GeometryReader { geo in
             let cfg = model.binding(for: screenId) ?? ScreenConfig()
-            let rect = Self.fitted(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), in: geo.size)
+            let rect = Self.frameRect(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), pane: geo.size)
             let k = (cfg.corners?.count == 8 ? cfg.corners : nil) ?? ScreenConfig.defaultCorners
             let pts = (0..<4).map { CGPoint(x: rect.minX + k[$0 * 2] * rect.width, y: rect.minY + k[$0 * 2 + 1] * rect.height) }
             ZStack {
+                // The projector's frame: anything outside it is not projected.
+                Path(rect).stroke(Color.white.opacity(0.5), lineWidth: 1)
                 Path { p in p.addLines(pts); p.closeSubpath() }
                     .stroke(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                 if let mesh = cfg.mesh, mesh.isValid, let pin = CornerPin(k) {
@@ -381,7 +391,7 @@ struct CornerPinOverlay: View {
                     ForEach((0..<mesh.n * mesh.n).filter { !mesh.isCorner($0) }, id: \.self) { i in
                         Circle().fill(Color.cyan.opacity(0.85)).frame(width: 14, height: 14)
                             .padding(5).contentShape(Circle())
-                            .position(Self.place(pin.map(mesh.point(i)), rect))
+                            .position(Self.reachable(Self.place(pin.map(mesh.point(i)), rect), in: geo.size))
                             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("cornerpin")).onChanged { g in
                                 guard var s = model.binding(for: screenId), s.mesh?.n == mesh.n,
                                       let p = pin.unmap((g.location.x - rect.minX) / max(rect.width, 1),
@@ -396,7 +406,7 @@ struct CornerPinOverlay: View {
                         Circle().fill(Color.yellow.opacity(0.85)).frame(width: 22, height: 22)
                         Text(Self.labels[i]).font(.system(size: 8, weight: .bold)).foregroundStyle(.black)
                     }
-                    .position(pts[i])
+                    .position(Self.reachable(pts[i], in: geo.size))
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("cornerpin")).onChanged { g in
                         var c = k
                         c[i * 2] = min(max((g.location.x - rect.minX) / max(rect.width, 1), -0.5), 1.5)
@@ -409,6 +419,20 @@ struct CornerPinOverlay: View {
             }
         }
         .coordinateSpace(name: "cornerpin")
+    }
+
+    /// Where the frame sits in the pane while editing.
+    static func frameRect(aspect: Double, pane: CGSize) -> CGRect {
+        let inner = CGSize(width: pane.width * editScale, height: pane.height * editScale)
+        return fitted(aspect: aspect, in: inner)
+            .offsetBy(dx: (pane.width - inner.width) / 2, dy: (pane.height - inner.height) / 2)
+    }
+
+    /// A handle beyond the pane is drawn at its edge, so it can always be grabbed.
+    static func reachable(_ p: CGPoint, in pane: CGSize) -> CGPoint {
+        let m = 14.0
+        guard p.x.isFinite, p.y.isFinite else { return CGPoint(x: pane.width / 2, y: pane.height / 2) }
+        return CGPoint(x: max(m, min(p.x, pane.width - m)), y: max(m, min(p.y, pane.height - m)))
     }
 
     private static func place(_ p: SIMD2<Double>, _ r: CGRect) -> CGPoint {

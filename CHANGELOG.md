@@ -5,6 +5,7 @@ All notable changes. Dates are UTC.
 ## [Unreleased] – Phase 1 proof of concept (2026-12-10)
 
 ### Fixed
+- Studio: warp handles dragged outside the frame could no longer be reached. The preview now zooms out while editing, and handles beyond it stay at the edge of the pane.
 - Choppy, laggy video over Wi-Fi (measured: 7 keyframes/s, 17–41 fps on the projectors at 60 fps
   source). Studio now holds a frame back before encoding when a projector's in-flight window is
   full, instead of dropping an encoded frame and forcing a keyframe; frames are numbered only

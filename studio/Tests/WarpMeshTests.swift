@@ -22,6 +22,18 @@ final class WarpMeshTests: XCTestCase {
         XCTAssertLessThan(simd_distance(m.resampled(to: 5).evaluate(0.5, 0), SIMD2(0.5, -0.2)), 1e-12)
     }
 
+    func testHandlesStayInsideThePane() {
+        let pane = CGSize(width: 900, height: 500)
+        let r = CornerPinOverlay.frameRect(aspect: 16.0 / 9, pane: pane)
+        XCTAssertEqual(r.midX, 450, accuracy: 1e-9)
+        XCTAssertEqual(r.midY, 250, accuracy: 1e-9)
+        XCTAssertEqual(r.width / r.height, 16.0 / 9, accuracy: 1e-9)
+        for p in [CGPoint(x: -4000, y: 9000), CGPoint(x: 450, y: -1), CGPoint(x: CGFloat.nan, y: 3)] {
+            XCTAssertTrue(CGRect(origin: .zero, size: pane).insetBy(dx: 10, dy: 10).contains(CornerPinOverlay.reachable(p, in: pane)))
+        }
+        XCTAssertEqual(CornerPinOverlay.reachable(CGPoint(x: 100, y: 100), in: pane), CGPoint(x: 100, y: 100))
+    }
+
     func testUnmapInvertsMap() {
         let pin = CornerPin(corners)!
         for p in [SIMD2(0.0, 0.0), SIMD2(0.3, 0.9), SIMD2(0.5, -0.2)] {
