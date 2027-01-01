@@ -13,6 +13,7 @@ All notable changes. Dates are UTC.
   discarding it and waiting for a keyframe. Studio shows held-back frames as "held".
 
 ### Added
+- `docs/HANDOFF.md`: how to set up, what works, known problems and next steps for whoever continues. README, status, benchmarks and the install guide brought up to date.
 - Studio: zoom the preview up to 16× while drawing or editing masks (pinch, mouse wheel, ⌘-scroll, or the −/+/Fit buttons; scroll to pan). Only the preview zooms; the projector's picture does not change.
 - Studio: "Draw shape" outlines a mask point by point on the preview. Editing a mask now grabs the nearest point, pulls new points out of the line, and moves the whole shape when dragged inside.
 - Studio: masks per screen. Add rectangles or circles that black out an area, or show the picture only inside them; drag, add and remove points, round the outline and soften the edge. Masks apply after the warp. Older projects load unchanged.
@@ -34,4 +35,4 @@ All notable changes. Dates are UTC.
   inspector, per-projector diagnostics, blackout, identify, project autosave.
 
 ### Not yet verified
-- Nothing has run on the XGIMI Go or the JMGO N1S 4K. No latency numbers exist yet.
+- Glass-to-glass latency by camera, start on boot, synced presentation, long runs. See `docs/STATUS.md`.

@@ -1,11 +1,11 @@
 # Installing ParticleMapper Receiver on the projectors
 
 Applies to the XGIMI Go and the JMGO N1S 4K, and to any Android TV / Google TV device (Android 7+).
-**Not yet tried on either projector**: report what happens at each step so this guide can be
-corrected. Menu names differ between firmware versions.
+Installed on both over Wireless debugging (section 2a) on 2026-12-10; the USB stick route has not been
+tried. Menu names differ between firmware versions.
 
-You need: the APK (`ParticleMapperReceiver-0.1.0.apk`), the projector and the Mac on the same
-network, and either `adb` on the Mac (recommended, it is already installed on your Mac) or a USB stick.
+You need: the APK (build it: `README.md`, "Build the receiver APK"), the projector and the Mac on the same
+network, and either `adb` on the Mac (recommended; part of the Android SDK platform-tools) or a USB stick.
 
 ## 1. Turn on developer options and network debugging (projector)
 
@@ -20,7 +20,7 @@ network, and either `adb` on the Mac (recommended, it is already installed on yo
 
 ```
 adb connect 192.168.1.50:5555        # the projector's IP; accept the prompt on the projector
-adb install -r ~/Downloads/ParticleMapperReceiver-0.1.0.apk
+adb install -r receiver-android/app/build/outputs/apk/release/app-release.apk
 ```
 `-r` replaces an existing install and keeps its name, identity and pairings. On Google TV with
 *Wireless debugging* (Android 11+) the screen shows a pairing code and port: run

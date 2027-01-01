@@ -1,6 +1,7 @@
 # ParticleMapper: Claude Code project guide
 
 Wireless multi-projector mapping: macOS Studio (Syphon in, VideoToolbox out) → Android TV receivers.
+New here? Start with `docs/HANDOFF.md`.
 Read `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md` and `docs/ROADMAP.md` before changing anything.
 
 ## Rules
