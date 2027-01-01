@@ -37,7 +37,7 @@ struct MaskSection: View {
                         Text("Soft edge")
                         Slider(value: bind(m, \.feather), in: 0...0.2)
                     }
-                    Text("On the preview: drag a point to move it, drag anywhere on the line to pull out a new point, or drag inside the shape to move all of it. Click a point to select it, then Remove point.")
+                    Text("On the preview: drag a point to move it, drag anywhere on the line to pull out a new point, or drag inside the shape to move all of it. Click a point to select it, then Remove point. Pinch or ⌘-scroll to zoom in, scroll to move around.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -72,9 +72,9 @@ enum MaskHit: Equatable {
 
     static let pointRadius = 18.0, edgeRadius = 10.0
 
-    static func test(_ m: ScreenMask, at p: CGPoint, frame: CGRect, pane: CGSize) -> MaskHit? {
+    static func test(_ m: ScreenMask, at p: CGPoint, frame: CGRect, pane: CGSize, zoomed: Bool = false) -> MaskHit? {
         func near(_ q: CGPoint) -> Double { hypot(q.x - p.x, q.y - p.y) }
-        let handles = m.points.map { CornerPinOverlay.reachable(CornerPinOverlay.place($0, frame), in: pane) }
+        let handles = m.points.map { handlePlace($0, frame, pane, zoomed: zoomed) }
         if let i = handles.indices.min(by: { near(handles[$0]) < near(handles[$1]) }), near(handles[i]) <= pointRadius { return .point(i) }
         let line = m.outline.map { CornerPinOverlay.place($0, frame) }
         let perEdge = line.count / m.points.count
@@ -101,8 +101,14 @@ private func normalised(_ p: CGPoint, _ frame: CGRect) -> SIMD2<Double> {
     SIMD2((p.x - frame.minX) / max(frame.width, 1), (p.y - frame.minY) / max(frame.height, 1))
 }
 
-private func maskFrame(_ cfg: ScreenConfig, _ pane: CGSize) -> CGRect {
-    CornerPinOverlay.frameRect(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), pane: pane)
+private func maskFrame(_ cfg: ScreenConfig, _ pane: CGSize, _ zoom: PreviewZoom) -> CGRect {
+    zoom.apply(CornerPinOverlay.frameRect(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), pane: pane), pane: pane)
+}
+
+/// Handles beyond the pane wait at its edge, except when zoomed in: there they are simply out of view.
+private func handlePlace(_ p: SIMD2<Double>, _ frame: CGRect, _ pane: CGSize, zoomed: Bool) -> CGPoint {
+    let q = CornerPinOverlay.place(p, frame)
+    return zoomed ? q : CornerPinOverlay.reachable(q, in: pane)
 }
 
 private struct MaskDot: View {
@@ -118,6 +124,7 @@ private struct MaskDot: View {
 struct MaskOverlay: View {
     @Binding var screen: ScreenConfig
     let maskId: UUID
+    @Binding var zoom: PreviewZoom
     @State private var selected: Int?
     @State private var grab: Grab?
 
@@ -125,7 +132,7 @@ struct MaskOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rect = maskFrame(screen, geo.size)
+            let rect = maskFrame(screen, geo.size, zoom)
             ZStack {
                 Color.clear
                 Path(rect).stroke(Color.white.opacity(0.5), lineWidth: 1)
@@ -148,6 +155,7 @@ struct MaskOverlay: View {
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { change($0, rect, geo.size) }
                 .onEnded { _ in grab = nil })
+            .previewZoom($zoom, pane: geo.size)
             .overlay(alignment: .top) {
                 if let m = mask {
                     HStack {
@@ -169,7 +177,7 @@ struct MaskOverlay: View {
     private func change(_ g: DragGesture.Value, _ rect: CGRect, _ pane: CGSize) {
         guard let m = mask else { return }
         if grab == nil {
-            var hit = MaskHit.test(m, at: g.startLocation, frame: rect, pane: pane)
+            var hit = MaskHit.test(m, at: g.startLocation, frame: rect, pane: pane, zoomed: zoom.isZoomed)
             if case .edge(let i) = hit {
                 edit { $0.insertPoint(at: normalised(g.startLocation, rect), after: i) }
                 hit = .point(i + 1)
@@ -192,7 +200,7 @@ struct MaskOverlay: View {
     }
 
     private func at(_ p: SIMD2<Double>, _ rect: CGRect, _ pane: CGSize) -> CGPoint {
-        CornerPinOverlay.reachable(CornerPinOverlay.place(p, rect), in: pane)
+        handlePlace(p, rect, pane, zoomed: zoom.isZoomed)
     }
 
     private func outline(_ m: ScreenMask, _ rect: CGRect) -> Path {
@@ -208,6 +216,7 @@ struct MaskOverlay: View {
 /// Draws a new outline point by point. Clicking the first point again (or Finish) closes it.
 struct MaskDrawOverlay: View {
     let screen: ScreenConfig
+    @Binding var zoom: PreviewZoom
     /// The finished outline, or nil when cancelled.
     let done: ([SIMD2<Double>]?) -> Void
     @State private var points: [SIMD2<Double>] = []
@@ -215,7 +224,7 @@ struct MaskDrawOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rect = maskFrame(screen, geo.size)
+            let rect = maskFrame(screen, geo.size, zoom)
             let placed = points.map { CornerPinOverlay.place($0, rect) }
             ZStack {
                 Color.clear
@@ -237,6 +246,7 @@ struct MaskDrawOverlay: View {
                     if points.count == ScreenMask.maxPoints { done(points) }
                 }
             })
+            .previewZoom($zoom, pane: geo.size)
             .overlay(alignment: .top) {
                 HStack {
                     Text(points.count < 3 ? "Click around the area to outline it" : "Click the green point to close the shape")

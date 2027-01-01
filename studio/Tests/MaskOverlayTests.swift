@@ -7,12 +7,13 @@ import XCTest
 final class MaskOverlayTests: XCTestCase {
     private final class Box: ObservableObject {
         @Published var screen = ScreenConfig()
+        @Published var zoom = PreviewZoom()
         var drawn: [SIMD2<Double>]?
     }
     private struct EditHost: View {
         @ObservedObject var box: Box
         let id: UUID
-        var body: some View { MaskOverlay(screen: $box.screen, maskId: id) }
+        var body: some View { MaskOverlay(screen: $box.screen, maskId: id, zoom: $box.zoom) }
     }
     private let pane = CGSize(width: 1000, height: 600)
     private var window: NSWindow!
@@ -75,7 +76,7 @@ final class MaskOverlayTests: XCTestCase {
 
     func testDrawWithTheMouse() {
         let box = Box()
-        show(MaskDrawOverlay(screen: box.screen) { box.drawn = $0 })
+        show(MaskDrawOverlay(screen: box.screen, zoom: .constant(PreviewZoom())) { box.drawn = $0 })
         let shape: [SIMD2<Double>] = [SIMD2(0.2, 0.2), SIMD2(0.7, 0.3), SIMD2(0.8, 0.8), SIMD2(0.5, 0.5), SIMD2(0.2, 0.9)]
         for s in shape + [shape[0]] {
             XCTAssertNil(box.drawn)
@@ -83,6 +84,53 @@ final class MaskOverlayTests: XCTestCase {
         }
         XCTAssertEqual(box.drawn?.count, 5)
         for (a, b) in zip(box.drawn ?? [], shape) { XCTAssertLessThan(simd_distance(a, b), 0.005) }
+    }
+
+    func testZoomKeepsThePointUnderThePointer() {
+        var z = PreviewZoom()
+        let p = at(0.35, 0.35)
+        z.zoom(by: 4, around: p, pane: pane)
+        XCTAssertEqual(z.scale, 4)
+        let q = CornerPinOverlay.place(SIMD2(0.35, 0.35), z.apply(frame, pane: pane))
+        XCTAssertEqual(q.x, p.x, accuracy: 1e-6); XCTAssertEqual(q.y, p.y, accuracy: 1e-6)
+        z.zoom(by: 100, around: p, pane: pane)
+        XCTAssertEqual(z.scale, PreviewZoom.maxScale)
+        z.zoom(by: 0.0001, around: .zero, pane: pane)
+        XCTAssertEqual(z, PreviewZoom(), "zooming all the way out recentres")
+        z.pan(dx: 300, dy: 300, pane: pane)
+        XCTAssertEqual(z, PreviewZoom(), "no panning unless zoomed")
+    }
+
+    func testReshapeWhileZoomed() {
+        let box = Box(), m = ScreenMask.rectangle(name: "m")
+        box.screen.masks = [m]
+        box.zoom.zoom(by: 4, around: at(0.35, 0.35), pane: pane)
+        show(EditHost(box: box, id: m.id))
+        let a = at(0.35, 0.35)
+        drag(a, CGPoint(x: a.x + 80, y: a.y + 40))
+        let pts = box.screen.masks![0].points
+        XCTAssertEqual(pts.count, 4)
+        // 80 × 40 on screen is a quarter of that in the picture.
+        XCTAssertLessThan(simd_distance(pts[0], SIMD2(0.35 + 20 / frame.width, 0.35 + 10 / frame.height)), 0.001)
+        XCTAssertEqual(pts[1...], m.points[1...])
+    }
+
+    /// The magnified picture and the handles must use the same geometry.
+    func testScrollAndPreviewAgree() {
+        var z = PreviewZoom()
+        let wheel = NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0)!)!
+        z.handle(wheel, at: at(0.2, 0.8), pane: pane)
+        XCTAssertGreaterThan(z.scale, 1)
+        let before = z.offset
+        let swipe = NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 10, wheel2: 5, wheel3: 0)!)!
+        z.handle(swipe, at: at(0.2, 0.8), pane: pane)
+        XCTAssertNotEqual(z.offset, before)
+        // PreviewView's formula, for a picture as wide as the pane allows.
+        let fit = CornerPinOverlay.fitted(aspect: 16.0 / 9, in: pane), s = CornerPinOverlay.editScale * z.scale
+        let x = ((fit.minX / pane.width - 0.5) * s + 0.5 + z.offset.x) * pane.width
+        let y = ((fit.minY / pane.height - 0.5) * s + 0.5 + z.offset.y) * pane.height
+        let r = z.apply(frame, pane: pane)
+        XCTAssertEqual(r.minX, x, accuracy: 1e-6); XCTAssertEqual(r.minY, y, accuracy: 1e-6)
     }
 
     func testHitOnRoundedOutline() {

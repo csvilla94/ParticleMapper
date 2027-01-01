@@ -6,6 +6,9 @@ import SwiftUI
 struct PreviewView: NSViewRepresentable {
     let gpu: GPU
     let pipeline: ScreenPipeline?
+    /// Size of the picture relative to aspect-fit, and its shift as a share of the view.
+    var scale = 1.0
+    var offset = CGPoint.zero
 
     func makeCoordinator() -> Coordinator { Coordinator(gpu: gpu) }
 
@@ -21,11 +24,15 @@ struct PreviewView: NSViewRepresentable {
 
     func updateNSView(_ v: MTKView, context: Context) {
         context.coordinator.pipeline = pipeline
+        context.coordinator.scale = Float(scale)
+        context.coordinator.offset = SIMD2(Float(offset.x), Float(offset.y))
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         let gpu: GPU
         var pipeline: ScreenPipeline?
+        var scale: Float = 1
+        var offset = SIMD2<Float>(0, 0)
 
         init(gpu: GPU) { self.gpu = gpu }
 
@@ -40,6 +47,8 @@ struct PreviewView: NSViewRepresentable {
                 var dst = SIMD4<Float>(0, 0, 1, 1)
                 if ta > va { let h = va / ta; dst = SIMD4(0, (1 - h) / 2, 1, (1 + h) / 2) }
                 else { let w = ta / va; dst = SIMD4((1 - w) / 2, 0, (1 + w) / 2, 1) }
+                let shift = SIMD4(offset.x, offset.y, offset.x, offset.y)
+                dst = (dst - 0.5) * scale + 0.5 + shift
                 var u = CompositeUniforms()
                 u.dstRect = dst; u.srcRect = SIMD4(0, 0, 1, 1); u.contrast = 1; u.gamma = 1; u.opacity = 1
                 enc.setRenderPipelineState(gpu.composite)

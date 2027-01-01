@@ -13,6 +13,7 @@ All notable changes. Dates are UTC.
   discarding it and waiting for a keyframe. Studio shows held-back frames as "held".
 
 ### Added
+- Studio: zoom the preview up to 16× while drawing or editing masks (pinch, mouse wheel, ⌘-scroll, or the −/+/Fit buttons; scroll to pan). Only the preview zooms; the projector's picture does not change.
 - Studio: "Draw shape" outlines a mask point by point on the preview. Editing a mask now grabs the nearest point, pulls new points out of the line, and moves the whole shape when dragged inside.
 - Studio: masks per screen. Add rectangles or circles that black out an area, or show the picture only inside them; drag, add and remove points, round the outline and soften the edge. Masks apply after the warp. Older projects load unchanged.
 - Studio: intermediate warp points. "Points" in the Warp section adds a 3×3, 4×4 or 5×5 grid between the corners; drag the cyan handles to bend edges and the middle smoothly. Corners still move the whole grid. Older projects load unchanged.
