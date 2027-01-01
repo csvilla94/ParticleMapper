@@ -12,6 +12,7 @@ All notable changes. Dates are UTC.
   discarding it and waiting for a keyframe. Studio shows held-back frames as "held".
 
 ### Added
+- Studio: corner-pin per screen. Turn on "Edit corners" in the inspector and drag the four handles on the preview; the picture is warped with correct perspective before encoding. "Reset corners" returns to the full screen. Older projects load unchanged.
 - Studio writes its live stats to `~/Library/Application Support/ParticleMapper/stats.json` (latest) and `stats.jsonl` (history, rotated at 5 MB) once a second.
 - `tools/awdl.sh status|off|on|hold`: turns the Mac's AWDL radio (AirDrop/Handoff) off during a show to avoid Wi-Fi latency spikes.
 - Receiver 0.1.0 installed and launched on the XGIMI GO and JMGO N1S 4K (both Android 14) over Wireless debugging; device facts in `docs/STATUS.md`.

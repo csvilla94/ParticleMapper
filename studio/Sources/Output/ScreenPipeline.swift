@@ -1,6 +1,7 @@
 import CoreVideo
 import Foundation
 import Metal
+import simd
 
 /// A screen's settings (part of the saved project). Geometry is normalised so it survives
 /// resolution changes; Phase 3 adds slices, meshes and masks here.
@@ -32,6 +33,12 @@ struct ScreenConfig: Codable, Equatable, Identifiable {
     /// 25–29 skipped/s with particle content at 8–20 Mbit/s). Optional so older projects load.
     var rateControl: String?
     var usesLowLatencyRateControl: Bool { rateControl == "lowLatency" }
+    /// Corner-pin: where the picture's corners land on the screen, normalised (0…1, y down),
+    /// as [TLx, TLy, TRx, TRy, BRx, BRy, BLx, BLy]. nil = the whole screen (no warp).
+    /// Optional so older projects load.
+    var corners: [Double]?
+    static let defaultCorners: [Double] = [0, 0, 1, 0, 1, 1, 0, 1]
+    var isCornerPinned: Bool { corners.map { $0.count == 8 && $0 != Self.defaultCorners } ?? false }
 
     var encoderSettings: H264Encoder.Settings {
         .init(width: width, height: height, fps: fps, bitrateKbps: bitrateKbps, lowLatency: usesLowLatencyRateControl)
@@ -339,7 +346,64 @@ final class ScreenPipeline: @unchecked Sendable {
         case .off: flip = false
         }
         if flip { src = SIMD4(src.x, src.w, src.z, src.y) }
-        return CompositeUniforms(dstRect: dst, srcRect: src, brightness: Float(cfg.brightness),
-                                 contrast: Float(cfg.contrast), gamma: Float(cfg.gamma), opacity: 1)
+        var u = CompositeUniforms()
+        u.dstRect = dst; u.srcRect = src
+        u.brightness = Float(cfg.brightness); u.contrast = Float(cfg.contrast); u.gamma = Float(cfg.gamma); u.opacity = 1
+        if cfg.isCornerPinned, let c = cfg.corners, let pin = CornerPin(c) {
+            // The fitted rectangle (dst, inside the unit square) goes through the square→quad map.
+            let tl = pin.map(dst.x, dst.y), tr = pin.map(dst.z, dst.y)
+            let bl = pin.map(dst.x, dst.w), br = pin.map(dst.z, dst.w)
+            u.p01 = SIMD4(tl.x, tl.y, tr.x, tr.y)
+            u.p23 = SIMD4(bl.x, bl.y, br.x, br.y)
+            u.q = CornerPin.weights(tl: tl, tr: tr, bl: bl, br: br)
+            u.warped = 1
+        }
+        return u
+    }
+}
+
+/// Projective map from the unit square onto a quadrilateral (Heckbert's square-to-quad), used
+/// for corner-pinning a screen. Corners are given as [TLx, TLy, TRx, TRy, BRx, BRy, BLx, BLy].
+struct CornerPin {
+    private let a, b, c, d, e, f, g, h: Double
+
+    init?(_ k: [Double]) {
+        guard k.count == 8, k.allSatisfy({ $0.isFinite }) else { return nil }
+        let (x0, y0, x1, y1, x2, y2, x3, y3) = (k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7])
+        let dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3
+        let dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3
+        var g = 0.0, h = 0.0
+        if abs(dx3) > 1e-12 || abs(dy3) > 1e-12 {
+            let den = dx1 * dy2 - dx2 * dy1
+            guard abs(den) > 1e-12 else { return nil }
+            g = (dx3 * dy2 - dx2 * dy3) / den
+            h = (dx1 * dy3 - dx3 * dy1) / den
+        }
+        a = x1 - x0 + g * x1; b = x3 - x0 + h * x3; c = x0
+        d = y1 - y0 + g * y1; e = y3 - y0 + h * y3; f = y0
+        self.g = g; self.h = h
+    }
+
+    func map(_ u: Float, _ v: Float) -> SIMD2<Float> {
+        let (u, v) = (Double(u), Double(v))
+        let w = g * u + h * v + 1
+        return SIMD2(Float((a * u + b * v + c) / w), Float((d * u + e * v + f) / w))
+    }
+
+    /// Projective weight of each corner (order TL, TR, BL, BR) from where the diagonals cross;
+    /// interpolating uv·q and q and dividing per pixel gives perspective-correct texturing.
+    /// Falls back to 1 (affine) for a degenerate or non-convex quad.
+    static func weights(tl: SIMD2<Float>, tr: SIMD2<Float>, bl: SIMD2<Float>, br: SIMD2<Float>) -> SIMD4<Float> {
+        let r = br - tl, s = bl - tr
+        let den = r.x * s.y - r.y * s.x
+        guard abs(den) > 1e-9 else { return SIMD4(repeating: 1) }
+        let t = ((tr.x - tl.x) * s.y - (tr.y - tl.y) * s.x) / den
+        let u = ((tr.x - tl.x) * r.y - (tr.y - tl.y) * r.x) / den
+        guard t > 0, t < 1, u > 0, u < 1 else { return SIMD4(repeating: 1) }
+        let c = tl + r * t
+        let dTL = simd_distance(tl, c), dBR = simd_distance(br, c)
+        let dTR = simd_distance(tr, c), dBL = simd_distance(bl, c)
+        guard dTL > 0, dBR > 0, dTR > 0, dBL > 0 else { return SIMD4(repeating: 1) }
+        return SIMD4((dTL + dBR) / dBR, (dTR + dBL) / dBL, (dBL + dTR) / dTR, (dBR + dTL) / dTL)
     }
 }

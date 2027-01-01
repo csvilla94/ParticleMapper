@@ -13,6 +13,15 @@ typedef struct {
     float contrast;     // multiplier around 0.5
     float gamma;        // 1 = unchanged
     float opacity;      // 0…1
+    // Corner-pin. When warped != 0 the quad's corners are p01.xy (top-left), p01.zw (top-right),
+    // p23.xy (bottom-left), p23.zw (bottom-right), normalised screen coordinates (y down), and
+    // q holds the projective weight of each corner in that order, for perspective-correct
+    // texturing. When warped == 0, dstRect places an upright rectangle and q is ignored.
+    simd_float4 p01;
+    simd_float4 p23;
+    simd_float4 q;
+    uint32_t warped;
+    uint32_t pad0, pad1, pad2;
 } CompositeUniforms;
 
 typedef struct {

@@ -66,4 +66,27 @@ final class ProtocolVectorsTests: XCTestCase {
         d.appendBE(UInt64(0x0102030405060708))
         XCTAssertEqual(d.readBE64(at: 4), 0x0102030405060708)
     }
+
+    func testCornerPinMapsCornersAndKeepsDefaultUnwarped() {
+        let k: [Double] = [0.1, 0.05, 0.95, 0.2, 0.8, 0.9, 0.0, 1.0]
+        let pin = CornerPin(k)!
+        let expect: [(Float, Float, Double, Double)] = [(0, 0, 0.1, 0.05), (1, 0, 0.95, 0.2), (1, 1, 0.8, 0.9), (0, 1, 0.0, 1.0)]
+        for (u, v, x, y) in expect {
+            let p = pin.map(u, v)
+            XCTAssertEqual(Double(p.x), x, accuracy: 1e-5)
+            XCTAssertEqual(Double(p.y), y, accuracy: 1e-5)
+        }
+        var cfg = ScreenConfig()
+        XCTAssertEqual(ScreenPipeline.uniforms(cfg, sourceWidth: 1920, sourceHeight: 1080, defaultFlip: false).warped, 0)
+        cfg.corners = ScreenConfig.defaultCorners
+        XCTAssertEqual(ScreenPipeline.uniforms(cfg, sourceWidth: 1920, sourceHeight: 1080, defaultFlip: false).warped, 0)
+        cfg.corners = k
+        let u = ScreenPipeline.uniforms(cfg, sourceWidth: 1920, sourceHeight: 1080, defaultFlip: false)
+        XCTAssertEqual(u.warped, 1)
+        XCTAssertEqual(u.p01.x, 0.1, accuracy: 1e-5)
+        XCTAssertEqual(u.p23.w, 0.9, accuracy: 1e-5)   // bottom-right y
+        // A rectangle (no perspective) gets equal weights.
+        let w = CornerPin.weights(tl: SIMD2(0, 0), tr: SIMD2(1, 0), bl: SIMD2(0, 1), br: SIMD2(1, 1))
+        XCTAssertEqual(w, SIMD4(repeating: 2))
+    }
 }

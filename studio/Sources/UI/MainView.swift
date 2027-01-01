@@ -14,6 +14,11 @@ struct MainView: View {
                     VStack(spacing: 0) {
                         PreviewView(gpu: model.gpu, pipeline: model.pipeline(for: model.selectedScreenId))
                             .background(Color.black)
+                            .overlay {
+                                if model.editingCorners, let id = model.selectedScreenId, model.binding(for: id) != nil {
+                                    CornerPinOverlay(screenId: id)
+                                }
+                            }
                         ScreenStatsBar()
                     }
                     Divider()
@@ -165,6 +170,16 @@ struct ScreenInspector: View {
                     ForEach(model.projectors) { p in Text("\(p.name) – \(p.state.rawValue)").tag(String?.some(p.id)) }
                 }
                 Toggle("Blackout this screen", isOn: screen.blackout)
+            }
+            Section("Corner-pin") {
+                Toggle("Edit corners (drag the handles on the preview)", isOn: $model.editingCorners)
+                HStack {
+                    Text(screen.wrappedValue.isCornerPinned ? "Warped" : "Full screen (no warp)")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset corners") { screen.wrappedValue.corners = nil }
+                        .disabled(screen.wrappedValue.corners == nil)
+                }
             }
             Section("Output") {
                 Picker("Resolution", selection: Binding(
@@ -329,5 +344,52 @@ struct PINSheet: View {
     private func pair() {
         model.submitPIN(pin, for: connectionId)
         pin = ""
+    }
+}
+
+/// Four draggable corner handles over the preview. The preview shows the screen aspect-fit, so the
+/// handles sit on that fitted rectangle; dragging one writes the screen's corners (normalised).
+struct CornerPinOverlay: View {
+    @EnvironmentObject var model: AppModel
+    let screenId: UUID
+    private static let labels = ["TL", "TR", "BR", "BL"]
+
+    var body: some View {
+        GeometryReader { geo in
+            let cfg = model.binding(for: screenId) ?? ScreenConfig()
+            let rect = Self.fitted(aspect: Double(cfg.width) / Double(max(cfg.height, 1)), in: geo.size)
+            let k = (cfg.corners?.count == 8 ? cfg.corners : nil) ?? ScreenConfig.defaultCorners
+            let pts = (0..<4).map { CGPoint(x: rect.minX + k[$0 * 2] * rect.width, y: rect.minY + k[$0 * 2 + 1] * rect.height) }
+            ZStack {
+                Path { p in p.addLines(pts); p.closeSubpath() }
+                    .stroke(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                ForEach(0..<4, id: \.self) { i in
+                    ZStack {
+                        Circle().fill(Color.yellow.opacity(0.85)).frame(width: 22, height: 22)
+                        Text(Self.labels[i]).font(.system(size: 8, weight: .bold)).foregroundStyle(.black)
+                    }
+                    .position(pts[i])
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("cornerpin")).onChanged { g in
+                        var c = k
+                        c[i * 2] = min(max((g.location.x - rect.minX) / max(rect.width, 1), -0.5), 1.5)
+                        c[i * 2 + 1] = min(max((g.location.y - rect.minY) / max(rect.height, 1), -0.5), 1.5)
+                        var s = cfg
+                        s.corners = c
+                        model.update(s)
+                    })
+                }
+            }
+        }
+        .coordinateSpace(name: "cornerpin")
+    }
+
+    static func fitted(aspect: Double, in size: CGSize) -> CGRect {
+        let va = size.width / max(size.height, 1)
+        if aspect > va {
+            let h = size.width / aspect
+            return CGRect(x: 0, y: (size.height - h) / 2, width: size.width, height: h)
+        }
+        let w = size.height * aspect
+        return CGRect(x: (size.width - w) / 2, y: 0, width: w, height: size.height)
     }
 }

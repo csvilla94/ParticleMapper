@@ -6,16 +6,22 @@ using namespace metal;
 
 struct QuadOut {
     float4 position [[position]];
-    float2 uv;
+    float3 uvq;   // uv * q, q: divided per fragment (perspective-correct corner-pin)
 };
 
 vertex QuadOut compositeVertex(uint vid [[vertex_id]], constant CompositeUniforms& u [[buffer(0)]]) {
     // Triangle strip corners: (0,0) (1,0) (0,1) (1,1), y down.
     float2 corner = float2(vid & 1, vid >> 1);
     float2 p = mix(u.dstRect.xy, u.dstRect.zw, corner);
+    float q = 1.0;
+    if (u.warped != 0) {
+        const float2 pts[4] = { u.p01.xy, u.p01.zw, u.p23.xy, u.p23.zw };
+        p = pts[vid];
+        q = u.q[vid];
+    }
     QuadOut o;
     o.position = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
-    o.uv = mix(u.srcRect.xy, u.srcRect.zw, corner);
+    o.uvq = float3(mix(u.srcRect.xy, u.srcRect.zw, corner) * q, q);
     return o;
 }
 
@@ -23,7 +29,7 @@ fragment float4 compositeFragment(QuadOut in [[stage_in]],
                                   texture2d<float> source [[texture(0)]],
                                   constant CompositeUniforms& u [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
-    float3 c = source.sample(s, in.uv).rgb;
+    float3 c = source.sample(s, in.uvq.xy / in.uvq.z).rgb;
     c = (c - 0.5) * u.contrast + 0.5 + u.brightness;
     c = pow(saturate(c), float3(1.0 / max(u.gamma, 0.01)));
     return float4(c * u.opacity, 1.0);

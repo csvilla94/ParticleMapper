@@ -40,7 +40,8 @@ struct PreviewView: NSViewRepresentable {
                 var dst = SIMD4<Float>(0, 0, 1, 1)
                 if ta > va { let h = va / ta; dst = SIMD4(0, (1 - h) / 2, 1, (1 + h) / 2) }
                 else { let w = ta / va; dst = SIMD4((1 - w) / 2, 0, (1 + w) / 2, 1) }
-                var u = CompositeUniforms(dstRect: dst, srcRect: SIMD4(0, 0, 1, 1), brightness: 0, contrast: 1, gamma: 1, opacity: 1)
+                var u = CompositeUniforms()
+                u.dstRect = dst; u.srcRect = SIMD4(0, 0, 1, 1); u.contrast = 1; u.gamma = 1; u.opacity = 1
                 enc.setRenderPipelineState(gpu.composite)
                 enc.setVertexBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
                 enc.setFragmentBytes(&u, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
